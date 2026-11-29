@@ -18,6 +18,9 @@ struct Inner {
     store: MatchStore,
     view: watch::Sender<Option<OverlayView>>,
     selected_template: watch::Sender<Option<String>>,
+    /// Seitenwechsel: the overlay shows side A on the right and B on the
+    /// left. Only the view changes; the match and the server UI do not.
+    swapped: watch::Sender<bool>,
     /// Fingerprint of the template files; a change reloads open pages.
     templates: watch::Sender<u64>,
 }
@@ -28,26 +31,40 @@ impl OverlayFeed {
     /// every update so edits apply without a restart.
     pub fn new(store: MatchStore, translations: PathBuf) -> Self {
         let mut store_rx = store.subscribe();
-        let view_of = move |scoreboard: Option<&Scoreboard>| {
+        let swapped = watch::channel(false).0;
+        let mut swapped_rx = swapped.subscribe();
+        let view_of = move |scoreboard: Option<&Scoreboard>, swapped: bool| {
             let translations = Translations::load(&translations).unwrap_or_else(|e| {
                 tracing::warn!("Ignoring {}: {e:#}", translations.display());
                 Translations::bundled()
             });
-            scoreboard.map(|s| OverlayView::from_scoreboard(s, &translations))
+            scoreboard.map(|s| {
+                let mut view = OverlayView::from_scoreboard(s, &translations);
+                if swapped {
+                    view.swap_sides();
+                }
+                view
+            })
         };
-        let initial = view_of(store_rx.borrow_and_update().as_ref());
+        let initial = view_of(store_rx.borrow_and_update().as_ref(), false);
         let inner = Arc::new(Inner {
             store,
             view: watch::channel(initial).0,
             selected_template: watch::channel(None).0,
+            swapped,
             templates: watch::channel(0).0,
         });
 
         let weak: Weak<Inner> = Arc::downgrade(&inner);
         tokio::spawn(async move {
-            while store_rx.changed().await.is_ok() {
+            loop {
+                tokio::select! {
+                    changed = store_rx.changed() => if changed.is_err() { break },
+                    changed = swapped_rx.changed() => if changed.is_err() { break },
+                }
                 let Some(inner) = weak.upgrade() else { break };
-                let view = view_of(store_rx.borrow_and_update().as_ref());
+                let swapped = *swapped_rx.borrow_and_update();
+                let view = view_of(store_rx.borrow_and_update().as_ref(), swapped);
                 // A lineup change for a later game leaves the view as it is.
                 inner.view.send_if_modified(|current| {
                     let changed = *current != view;
@@ -66,6 +83,19 @@ impl OverlayFeed {
 
     pub fn subscribe(&self) -> watch::Receiver<Option<OverlayView>> {
         self.inner.view.subscribe()
+    }
+
+    /// Seitenwechsel: whether the overlay shows the sides exchanged.
+    pub fn sides_swapped(&self) -> bool {
+        *self.inner.swapped.borrow()
+    }
+
+    pub fn set_sides_swapped(&self, swapped: bool) {
+        self.inner.swapped.send_if_modified(|current| {
+            let changed = *current != swapped;
+            *current = swapped;
+            changed
+        });
     }
 
     /// The competition of the match on the table, if there is one.
@@ -159,6 +189,47 @@ mod tests {
 
         store.replace(None).await;
         rx.wait_for(|v| v.is_none()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn seitenwechsel_swaps_the_view_but_not_the_match() {
+        let store = MatchStore::in_memory();
+        store.replace(Some(sample_day())).await;
+        store
+            .apply(Event::Goal { side: Side::Home }, 0)
+            .await
+            .unwrap();
+        let feed = OverlayFeed::new(store.clone(), "/nonexistent".into());
+        let mut rx = feed.subscribe();
+        let score = |v: &Option<OverlayView>| {
+            let f = &v.as_ref().unwrap().fields;
+            (f["scoreA"].clone(), f["scoreB"].clone())
+        };
+        assert_eq!(score(&rx.borrow_and_update()), ("1".into(), "0".into()));
+
+        feed.set_sides_swapped(true);
+        assert!(feed.sides_swapped());
+        rx.wait_for(|v| score(v) == ("0".into(), "1".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.scoreboard().unwrap().home.score,
+            1,
+            "the match is unchanged"
+        );
+
+        store
+            .apply(Event::Goal { side: Side::Home }, 1)
+            .await
+            .unwrap();
+        rx.wait_for(|v| score(v) == ("0".into(), "2".into()))
+            .await
+            .unwrap();
+
+        feed.set_sides_swapped(false);
+        rx.wait_for(|v| score(v) == ("2".into(), "0".into()))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

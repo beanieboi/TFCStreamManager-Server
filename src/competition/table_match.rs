@@ -97,6 +97,43 @@ pub enum Event {
         home: u16,
         away: u16,
     },
+    /// A timeout taken by `side`. Counted per set (per segment in a race).
+    Timeout {
+        side: Side,
+    },
+    /// Sets the timeouts of the current set.
+    CorrectTimeouts {
+        home: u16,
+        away: u16,
+    },
+}
+
+impl Event {
+    /// The same event with home and away swapped.
+    pub fn mirrored(self) -> Self {
+        let other = |side| match side {
+            Side::Home => Side::Away,
+            Side::Away => Side::Home,
+        };
+        match self {
+            Event::Goal { side } => Event::Goal { side: other(side) },
+            Event::SetWon { side } => Event::SetWon { side: other(side) },
+            Event::Timeout { side } => Event::Timeout { side: other(side) },
+            Event::Correct { home, away } => Event::Correct {
+                home: away,
+                away: home,
+            },
+            Event::CorrectSets { home, away } => Event::CorrectSets {
+                home: away,
+                away: home,
+            },
+            Event::CorrectTimeouts { home, away } => Event::CorrectTimeouts {
+                home: away,
+                away: home,
+            },
+            Event::Undo | Event::Select { .. } | Event::Finish => self,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +254,9 @@ pub struct Progress {
     pub sets: (u16, u16),
     /// Who won each unit (set), entered by hand (MTFV set leagues).
     pub winners: Vec<Option<Side>>,
+    /// Timeouts taken in the current set (segment in a race). They start
+    /// at 0:0 whenever another set begins.
+    pub timeouts: (u16, u16),
 }
 
 impl Progress {
@@ -371,7 +411,7 @@ impl TableMatch {
         self.revision
     }
 
-    #[cfg(test)]
+    /// The event log, undos included.
     pub fn events(&self) -> &[Event] {
         &self.events
     }
@@ -405,7 +445,11 @@ impl TableMatch {
             Event::CorrectSets { .. } if self.format != Format::ManualSets => {
                 return Err(CommandError::SetsNotManual);
             }
-            Event::Goal { .. } | Event::Correct { .. } | Event::SetWon { .. }
+            Event::Goal { .. }
+            | Event::Correct { .. }
+            | Event::SetWon { .. }
+            | Event::Timeout { .. }
+            | Event::CorrectTimeouts { .. }
                 if sets_league && progress.outcome.is_none() && progress.done[progress.current] =>
             {
                 return Err(CommandError::GameOver);
@@ -415,6 +459,8 @@ impl TableMatch {
             | Event::Correct { .. }
             | Event::SetWon { .. }
             | Event::CorrectSets { .. }
+            | Event::Timeout { .. }
+            | Event::CorrectTimeouts { .. }
                 if progress.outcome.is_some() =>
             {
                 return Err(CommandError::Finished);
@@ -542,7 +588,12 @@ impl TableMatch {
             outcome: None,
             sets: (0, 0),
             winners: vec![None; n],
+            timeouts: (0, 0),
         };
+        // The set being played: the unit, and in a single game in sets the
+        // sets entered so far. Timeouts count until it changes.
+        let mut sets_entered = 0usize;
+        let mut current_set = (p.current, sets_entered);
         for event in self.effective_events() {
             if p.outcome.is_some() {
                 break;
@@ -569,6 +620,16 @@ impl TableMatch {
                     }
                 },
                 Event::CorrectSets { home, away } => p.sets = (home, away),
+                Event::Timeout { side } => add_goal(&mut p.timeouts, side),
+                Event::CorrectTimeouts { home, away } => p.timeouts = (home, away),
+            }
+            if let Event::SetWon { .. } = event {
+                sets_entered += 1;
+            }
+            let set = (p.current, sets_entered);
+            if set != current_set {
+                current_set = set;
+                p.timeouts = (0, 0);
             }
         }
         if let Format::Race { .. } = self.format {
@@ -706,6 +767,7 @@ impl TableMatch {
                 score: pick(score),
                 match_points: pick((match_home, match_away)),
                 game_sets: game_sets.map(pick),
+                timeouts: pick(p.timeouts),
                 slot: unit.slot(side),
                 players: self.resolve_players(side, unit.slot(side)),
             }
@@ -776,6 +838,15 @@ pub struct Scoreboard {
     pub units: Vec<UnitResult>,
 }
 
+impl Scoreboard {
+    /// Home and away swapped, for a tracker phone that counts the other team
+    /// than it thinks. Only the two sides; the rest stays as it is.
+    pub fn mirrored(mut self) -> Self {
+        std::mem::swap(&mut self.home, &mut self.away);
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SideView {
     pub team: String,
@@ -785,6 +856,8 @@ pub struct SideView {
     pub match_points: u16,
     /// Sets won in the current game. Absent in a race.
     pub game_sets: Option<u16>,
+    /// Timeouts taken in the current set (segment in a race).
+    pub timeouts: u16,
     pub slot: Slot,
     pub players: Vec<Player>,
 }
@@ -1319,5 +1392,64 @@ pub(crate) mod tests {
         assert_eq!(m.scoreboard().outcome, Some(Outcome::Home));
         let mut sets = single(MatchFormat::Sets {});
         assert_eq!(sets.set_race(30, 6, 0), Err(CommandError::NotARace));
+    }
+
+    fn timeout(m: &mut TableMatch, side: Side) -> Result<(), CommandError> {
+        let rev = m.revision();
+        m.apply(Event::Timeout { side }, rev)
+    }
+
+    fn timeouts(m: &TableMatch) -> (u16, u16) {
+        let sb = m.scoreboard();
+        (sb.home.timeouts, sb.away.timeouts)
+    }
+
+    #[test]
+    fn timeouts_count_per_set_and_undo() {
+        let mut m = single(MatchFormat::Sets {});
+        timeout(&mut m, Side::Home).unwrap();
+        goal(&mut m, Side::Away);
+        timeout(&mut m, Side::Away).unwrap();
+        timeout(&mut m, Side::Home).unwrap();
+        assert_eq!(timeouts(&m), (2, 1));
+        assert_eq!(m.scoreboard().away.score, 1, "a timeout is not a goal");
+
+        set_won(&mut m, Side::Home);
+        assert_eq!(timeouts(&m), (0, 0), "the next set starts without timeouts");
+        timeout(&mut m, Side::Away).unwrap();
+        assert_eq!(timeouts(&m), (0, 1));
+
+        let rev = m.revision();
+        m.apply(Event::Undo, rev).unwrap();
+        let rev = m.revision();
+        m.apply(Event::Undo, rev).unwrap();
+        assert_eq!(
+            timeouts(&m),
+            (2, 1),
+            "undoing the set brings its timeouts back"
+        );
+
+        let rev = m.revision();
+        m.apply(Event::CorrectTimeouts { home: 1, away: 1 }, rev)
+            .unwrap();
+        assert_eq!(timeouts(&m), (1, 1));
+    }
+
+    #[test]
+    fn timeouts_start_again_in_the_next_set_of_a_league_game() {
+        let mut m = day(Format::mtfv_sets(), "D1D1,D1D1");
+        timeout(&mut m, Side::Home).unwrap();
+        assert_eq!(timeouts(&m), (1, 0));
+        set_won(&mut m, Side::Home);
+        assert_eq!(m.scoreboard().unit.index, 1);
+        assert_eq!(timeouts(&m), (0, 0));
+    }
+
+    #[test]
+    fn no_timeouts_after_the_match() {
+        let mut m = single(MatchFormat::Sets {});
+        let rev = m.revision();
+        m.apply(Event::Finish, rev).unwrap();
+        assert_eq!(timeout(&mut m, Side::Home), Err(CommandError::Finished));
     }
 }

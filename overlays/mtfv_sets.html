@@ -1,5 +1,7 @@
 <!doctype html>
 <!--
+  Sets and timeouts are shown crosswise (row A shows setsB/timeoutsB): the
+  tracker phones read each team's set and timeout counter at the other end.
   Set overlay in team mode (MTFV set leagues, e.g. Verbandsliga: D1 E1 D2 E2
   D3, two sets each). Shows the current game, its set, the sets of this game
   per team and the overall sets. The server adds /overlay.js, which fills the
@@ -44,14 +46,16 @@
     font-size: 18px; letter-spacing: 0.02em;
   }
   .row {
-    display: grid; grid-template-columns: 1fr auto auto;
+    display: grid; grid-template-columns: 1fr auto auto auto;
     align-items: center; gap: 16px;
     padding: 10px 16px;
   }
   .row + .row { border-top: 1px solid rgba(99, 177, 220, 0.35); }
   .team { font-size: 26px; font-weight: 700; }
   .players { font-size: 17px; color: var(--tfc-light); margin-top: 2px; }
-  .sets { font-size: 22px; opacity: 0.8; min-width: 28px; text-align: center; }
+  .sets { font-size: 22px; opacity: 0.8; min-width: 28px; text-align: center; white-space: nowrap; }
+  /* Timeouts of the current set, next to the sets */
+  .timeouts { font-size: 22px; opacity: 0.8; text-align: center; white-space: nowrap; }
   .score {
     font-size: 40px; font-weight: 700; min-width: 64px; text-align: center;
     font-variant-numeric: tabular-nums;
@@ -61,7 +65,7 @@
 
   /* Hide what has nothing to show. */
   body.tfc-idle .board,
-  .game > .tfc-empty, .players.tfc-empty, .sets.tfc-empty { display: none; }
+  .game > .tfc-empty, .players.tfc-empty, .sets.tfc-empty, .timeouts.tfc-empty { display: none; }
   /* " · " between the parts that are shown */
   .game > span:not(.tfc-empty) ~ span:not(.tfc-empty)::before { content: " · "; }
 </style>
@@ -77,7 +81,8 @@
       <div class="team">{{teamA}}</div>
       <div class="players">{{teamAPlayer}}</div>
     </div>
-    <div class="sets">{{setsA}}</div>
+    <div class="timeouts">TO: {{timeoutsB}}</div>
+    <div class="sets">Satz: {{setsB}}</div>
     <div class="score">{{scoreA}}</div>
   </div>
   <div class="row">
@@ -85,7 +90,8 @@
       <div class="team">{{teamB}}</div>
       <div class="players">{{teamBPlayer}}</div>
     </div>
-    <div class="sets">{{setsB}}</div>
+    <div class="timeouts">TO: {{timeoutsA}}</div>
+    <div class="sets">Satz: {{setsA}}</div>
     <div class="score">{{scoreB}}</div>
   </div>
 </div>

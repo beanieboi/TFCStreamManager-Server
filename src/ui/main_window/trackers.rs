@@ -1,16 +1,17 @@
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Grid, Label, LinkButton, Orientation};
+use gtk4::{Box as GtkBox, Grid, Label, LinkButton, Orientation, ToggleButton};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::MainWindow;
+use super::{MainWindow, ServerContext};
+use crate::services::TrackerStatus;
 use crate::services::trackers::{Battery, Reading};
-use crate::services::{TrackerStatus, Trackers};
 
-/// The tracker phones, one row each. Self-contained: it only reads the
-/// reports and never changes anything.
+/// The tracker phones, one row each, and which table end the home team
+/// plays at (so which team each phone counts).
 pub(super) struct TrackerPanel {
+    home_b: ToggleButton,
     grid: Grid,
     empty: Label,
     /// The phone id per shown row, in order.
@@ -33,7 +34,40 @@ impl MainWindow {
         let title = Label::new(Some("Tracker"));
         title.set_xalign(0.0);
         title.add_css_class("heading");
-        panel.append(&title);
+        title.set_hexpand(true);
+        let header = GtkBox::new(Orientation::Horizontal, 8);
+        header.append(&title);
+        let home_label = Label::new(Some("Heim spielt an:"));
+        header.append(&home_label);
+        let ends = GtkBox::new(Orientation::Horizontal, 0);
+        ends.add_css_class("linked");
+        let home_a = ToggleButton::with_label("Ende A");
+        let home_b = ToggleButton::with_label("Ende B");
+        home_b.set_group(Some(&home_a));
+        home_a.set_active(true);
+        let tip = "Der Tracker an diesem Ende zählt für Heim (Kickertool: das erste Team), \
+                   der andere für Gast. Die Heim/Gast-Einstellung auf den Telefonen spielt keine Rolle.";
+        for button in [&home_a, &home_b] {
+            button.set_tooltip_text(Some(tip));
+            ends.append(button);
+        }
+        header.append(&ends);
+        let swap = gtk4::Button::with_label("Heim ⇄ Gast");
+        swap.set_tooltip_text(Some(
+            "Tauscht, welcher Tracker für Heim und welcher für Gast zählt (z. B. nach dem Seitenwechsel am Tisch)",
+        ));
+        {
+            let (home_a, home_b) = (home_a.clone(), home_b.clone());
+            swap.connect_clicked(move |_| {
+                if home_b.is_active() {
+                    home_a.set_active(true);
+                } else {
+                    home_b.set_active(true);
+                }
+            });
+        }
+        header.append(&swap);
+        panel.append(&header);
 
         let empty = Label::new(Some("Noch keine Tracker gemeldet"));
         empty.set_xalign(0.0);
@@ -46,6 +80,7 @@ impl MainWindow {
         (
             panel,
             Rc::new(TrackerPanel {
+                home_b,
                 grid,
                 empty,
                 rows: Default::default(),
@@ -56,7 +91,26 @@ impl MainWindow {
     /// Every second, not on each report: "last seen" counts up between
     /// reports, and a phone going offline is only noticed by time passing.
     /// Runs as long as the app does.
-    pub(super) fn follow_trackers(panel: Rc<TrackerPanel>, trackers: Trackers) {
+    pub(super) fn follow_trackers(panel: Rc<TrackerPanel>, context: Rc<ServerContext>) {
+        let trackers = context.match_services.trackers.clone();
+        if trackers.home_end() == "B" {
+            panel.home_b.set_active(true);
+        }
+        panel.home_b.connect_toggled(move |button| {
+            let end = if button.is_active() { "B" } else { "A" };
+            context.match_services.trackers.set_home_end(end);
+            let (trackers, store) = (
+                context.match_services.trackers.clone(),
+                context.match_services.store.clone(),
+            );
+            context.runtime.spawn(async move {
+                crate::services::trackers::take_readings(&trackers, &store).await;
+            });
+            context.runtime.block_on(async {
+                context.settings.write().await.tracker_home_end = end.to_owned();
+            });
+            Self::save_settings(&context);
+        });
         panel.show(&trackers.snapshot());
         glib::timeout_add_local(Duration::from_secs(1), move || {
             panel.show(&trackers.snapshot());
@@ -126,10 +180,12 @@ impl TrackerRow {
         let report = &phone.report;
         self.name.set_text(report.label());
         self.name.set_tooltip_text(Some(&details_text(phone)));
-        self.place.set_text(&place_text(
-            report.table_end.as_deref(),
-            report.side.as_deref(),
-        ));
+        let counts = phone.counts_for.map(|side| match side {
+            crate::competition::Side::Home => "home",
+            crate::competition::Side::Away => "away",
+        });
+        self.place
+            .set_text(&place_text(report.table_end.as_deref(), counts));
 
         self.battery
             .set_text(&battery_text(report.battery.as_ref()));

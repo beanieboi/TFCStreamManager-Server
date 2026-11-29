@@ -306,6 +306,13 @@ impl MainWindow {
         grid.attach(&players_button, 3, 1, 1, 1);
 
         let goals = counter_rows(&grid, 2, "Tore:");
+        // Seitenwechsel: only the overlay shows the sides exchanged; this
+        // panel keeps Heim left and Gast right.
+        let swap_sides_button = gtk4::ToggleButton::with_label("Seitenwechsel");
+        swap_sides_button.set_tooltip_text(Some(
+            "Tauscht die Seiten nur im Overlay; hier bleibt alles wie es ist",
+        ));
+        grid.attach(&swap_sides_button, 3, 2, 1, 1);
         let sets = counter_rows(&grid, 3, "Sätze:");
         sets.add_button(Side::Home)
             .set_tooltip_text(Some("Satz für Heim, der nächste beginnt bei 0:0"));
@@ -315,6 +322,13 @@ impl MainWindow {
         let next_game_button = Button::with_label("Nächstes Spiel");
         next_game_button.set_visible(false);
         grid.attach(&next_game_button, 3, 3, 1, 1);
+        let timeouts = counter_rows(&grid, 4, "Auszeiten:");
+        timeouts
+            .add_button(Side::Home)
+            .set_tooltip_text(Some("Auszeit für Heim (zählt je Satz)"));
+        timeouts
+            .add_button(Side::Away)
+            .set_tooltip_text(Some("Auszeit für Gast (zählt je Satz)"));
         panel.append(&grid);
 
         let error = Label::new(None);
@@ -332,8 +346,10 @@ impl MainWindow {
                 away_players,
                 players_button,
                 next_game_button,
+                swap_sides_button,
                 goals,
                 sets,
+                timeouts,
                 error,
                 shown_game: Default::default(),
                 shown_players: Default::default(),
@@ -355,7 +371,8 @@ impl MainWindow {
 }
 
 /// One grid row: the label, then per team `[−1] value [  +1  ]`, so label,
-/// value and buttons line up with the rows above. Used for goals and sets.
+/// value and buttons line up with the rows above. Used for goals, sets and
+/// timeouts.
 fn counter_rows(grid: &Grid, row: i32, title: &str) -> CounterRows {
     let label = Label::new(Some(title));
     label.set_width_chars(12);

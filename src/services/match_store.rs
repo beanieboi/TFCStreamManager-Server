@@ -1,6 +1,8 @@
 //! The match on the table (ADR 0006, 0007, 0012), the one state: mutations
 //! go through here, are persisted, and every change is published (SSE).
 
+use serde::Serialize;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Mutex, watch};
@@ -17,6 +19,35 @@ pub enum StoreError {
     Command(#[from] CommandError),
 }
 
+tokio::task_local! {
+    /// Who a mutation comes from, for the activity log: set per HTTP request
+    /// (client address and app) and by the server UI.
+    pub static ORIGIN: String;
+}
+
+/// How many entries the activity log keeps.
+const ACTIVITY_LEN: usize = 300;
+
+/// One mutation of the match on the table, or a refused one, for
+/// `/api/debug`. Only kept in memory.
+#[derive(Debug, Clone, Serialize)]
+pub struct Activity {
+    pub time: String,
+    pub origin: String,
+    /// The events appended, a new match, or another change (lineup, setup).
+    pub action: serde_json::Value,
+    /// Why it was refused, if it was.
+    pub error: Option<String>,
+    /// `[goals, sets, timeouts]` per side afterwards.
+    pub home: Option<[Option<u16>; 3]>,
+    pub away: Option<[Option<u16>; 3]>,
+}
+
+fn counters(sb: &Scoreboard) -> ([Option<u16>; 3], [Option<u16>; 3]) {
+    let side = |s: &crate::competition::SideView| [Some(s.score), s.game_sets, Some(s.timeouts)];
+    (side(&sb.home), side(&sb.away))
+}
+
 #[derive(Clone)]
 pub struct MatchStore {
     inner: Arc<Inner>,
@@ -26,6 +57,7 @@ struct Inner {
     day: Mutex<Option<TableMatch>>,
     tx: watch::Sender<Option<Scoreboard>>,
     path: Option<PathBuf>,
+    activity: std::sync::Mutex<VecDeque<Activity>>,
 }
 
 impl MatchStore {
@@ -56,6 +88,7 @@ impl MatchStore {
                 day: Mutex::new(day),
                 tx,
                 path,
+                activity: Default::default(),
             }),
         }
     }
@@ -67,6 +100,45 @@ impl MatchStore {
 
     pub fn scoreboard(&self) -> Option<Scoreboard> {
         self.inner.tx.borrow().clone()
+    }
+
+    /// The latest mutations, newest first.
+    pub fn activity(&self) -> Vec<Activity> {
+        let log = self
+            .inner
+            .activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        log.iter().rev().cloned().collect()
+    }
+
+    fn record(
+        &self,
+        action: serde_json::Value,
+        error: Option<String>,
+        scoreboard: Option<&Scoreboard>,
+    ) {
+        let origin = ORIGIN
+            .try_with(Clone::clone)
+            .unwrap_or_else(|_| "app".to_owned());
+        let (home, away) = scoreboard.map(counters).unzip();
+        let entry = Activity {
+            time: chrono::Local::now().format("%H:%M:%S%.3f").to_string(),
+            origin,
+            action,
+            error,
+            home,
+            away,
+        };
+        let mut log = self
+            .inner
+            .activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if log.len() == ACTIVITY_LEN {
+            log.pop_front();
+        }
+        log.push_back(entry);
     }
 
     pub async fn current(&self) -> Option<TableMatch> {
@@ -88,6 +160,17 @@ impl MatchStore {
         let mut guard = self.inner.day.lock().await;
         *guard = day;
         self.commit(&guard);
+        let action = match guard.as_ref() {
+            Some(m) => serde_json::json!({
+                "new_match": format!("{} – {}", m.home.name, m.away.name)
+            }),
+            None => serde_json::json!("table cleared"),
+        };
+        self.record(
+            action,
+            None,
+            guard.as_ref().map(TableMatch::scoreboard).as_ref(),
+        );
     }
 
     pub async fn apply(
@@ -148,9 +231,22 @@ impl MatchStore {
     ) -> Result<Scoreboard, StoreError> {
         let mut guard = self.inner.day.lock().await;
         let day = guard.as_mut().ok_or(StoreError::NoMatch)?;
-        f(day)?;
+        let (logged, revision) = (day.events().len(), day.revision());
+        if let Err(e) = f(day) {
+            let sb = day.scoreboard();
+            self.record(serde_json::Value::Null, Some(e.to_string()), Some(&sb));
+            return Err(e.into());
+        }
         let scoreboard = day.scoreboard();
+        let action = match &day.events()[logged.min(day.events().len())..] {
+            [] if day.revision() == revision => None,
+            [] => Some(serde_json::json!("lineup, setup or format")),
+            events => Some(serde_json::to_value(events).unwrap_or_default()),
+        };
         self.commit(&guard);
+        if let Some(action) = action {
+            self.record(action, None, Some(&scoreboard));
+        }
         Ok(scoreboard)
     }
 

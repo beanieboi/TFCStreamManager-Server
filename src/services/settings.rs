@@ -94,6 +94,14 @@ pub struct Settings {
     /// take theirs from the league.
     #[serde(default = "default_race_games")]
     pub race_games: String,
+    /// The table end ("A" or "B") the home team plays at: the tracker phone
+    /// there counts home, the other one away.
+    #[serde(default = "default_tracker_home_end")]
+    pub tracker_home_end: String,
+}
+
+fn default_tracker_home_end() -> String {
+    "A".to_owned()
 }
 
 impl Settings {
@@ -155,6 +163,7 @@ impl Default for Settings {
             race_target: DEFAULT_RACE_TARGET,
             race_segment: DEFAULT_RACE_SEGMENT,
             race_games: default_race_games(),
+            tracker_home_end: default_tracker_home_end(),
         }
     }
 }
@@ -364,11 +373,13 @@ mod tests {
             race_target: 30,
             race_segment: 5,
             race_games: "DE".into(),
+            tracker_home_end: "B".into(),
         };
         let json = serde_json::to_string(&s).unwrap();
         assert!(!json.contains("overlay_path"));
         let s2: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(s2.overlay_choices, s.overlay_choices);
+        assert_eq!(s2.tracker_home_end, "B");
         assert_eq!(s2.overlay_dir, s.overlay_dir);
         assert_eq!(s2.competition, s.competition);
         assert_eq!((s2.race_target, s2.race_segment), (30, 5));

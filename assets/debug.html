@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TFC Debug</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f6f8; --card: #fff; --fg: #1b2530; --muted: #5d6b78; --line: #d6dde3; --accent: #204f6c; --ok: #1d7a3e; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #11161b; --card: #1b232b; --fg: #e6edf3; --muted: #94a3b0; --line: #2c3742; --accent: #63b1dc; --ok: #5cc884; --bad: #ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 8px; color: var(--accent); }
+  .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  td.n { font-variant-numeric: tabular-nums; text-align: center; }
+  .warn { color: var(--bad); }
+  .ok { color: var(--ok); }
+  form .grid { display: grid; grid-template-columns: auto repeat(3, minmax(56px, 80px)); gap: 6px 8px; align-items: center; }
+  input[type=number] { width: 100%; padding: 6px; font-size: 16px; }
+  textarea { width: 100%; min-height: 60px; font: inherit; padding: 6px; margin-top: 8px; }
+  button { margin-top: 8px; padding: 10px 16px; font-size: 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; }
+  .small { font-size: 12px; color: var(--muted); }
+  code { font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>TFC Debug</h1>
+<div class="meta" id="meta">lädt …</div>
+
+<section>
+  <h2>Spiel und Overlay</h2>
+  <table>
+    <thead><tr><th></th><th>Team</th><th>Tore</th><th>Sätze</th><th>TO</th></tr></thead>
+    <tbody id="match"></tbody>
+  </table>
+  <p class="small">Spiel = gespeicherter Stand. Overlay-Zeilen = was OBS anzeigt (Sätze und TO stehen dort über Kreuz).</p>
+</section>
+
+<section>
+  <h2>Was liegt wirklich auf dem Tisch?</h2>
+  <form id="feedback">
+    <div class="grid">
+      <span></span><span class="small">Tore</span><span class="small">Sätze</span><span class="small">TO</span>
+      <span id="label-home">Oben im Overlay (A)</span>
+      <input type="number" min="0" name="home_goals"><input type="number" min="0" name="home_sets"><input type="number" min="0" name="home_timeouts">
+      <span id="label-away">Unten im Overlay (B)</span>
+      <input type="number" min="0" name="away_goals"><input type="number" min="0" name="away_sets"><input type="number" min="0" name="away_timeouts">
+    </div>
+    <textarea name="note" placeholder="Was stimmt nicht? z. B. „Tor für unten wurde oben gezählt“"></textarea>
+    <button type="submit">Speichern</button> <span id="saved" class="small"></span>
+  </form>
+</section>
+
+<section>
+  <h2>Tracker</h2>
+  <table>
+    <thead><tr><th>Telefon</th><th>Ende / zählt für</th><th>Tore</th><th>Sätze</th><th>TO</th><th>Sicherheit</th><th>Gesendet</th><th>Zuletzt</th></tr></thead>
+    <tbody id="trackers"></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Letzte Änderungen</h2>
+  <table>
+    <thead><tr><th>Zeit</th><th>Von</th><th>Was</th><th>Danach Heim</th><th>Danach Gast</th></tr></thead>
+    <tbody id="activity"></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Gespeichertes Feedback</h2>
+  <div id="feedback-list" class="small"></div>
+</section>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "–").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const counters = (c) => c ? c.map((v) => v ?? "–").join(" / ") : "–";
+
+function row(cells) { return "<tr>" + cells.join("") + "</tr>"; }
+
+function render(d) {
+  const o = d.overlay || {}, f = o.fields || {}, m = d.match;
+  $("meta").innerHTML = `Stand ${esc(d.time)} · Version ${esc(d.version)} · Vorlage ${esc(o.template)} · Heim an Ende ${esc(d.tracker_home_end)} · Seitenwechsel ` +
+    (o.sides_swapped ? '<b class="warn">AN</b>' : "aus");
+  const rows = [];
+  if (m) {
+    for (const [label, s] of [["Spiel Heim", m.home], ["Spiel Gast", m.away]]) {
+      rows.push(row([`<th>${label}</th>`, `<td>${esc(s.team)}</td>`, `<td class="n">${esc(s.goals)}</td>`, `<td class="n">${esc(s.sets)}</td>`, `<td class="n">${esc(s.timeouts)}</td>`]));
+    }
+    rows.push(row([`<th>Overlay oben</th>`, `<td>${esc(f.teamA)}</td>`, `<td class="n">${esc(f.scoreA)}</td>`, `<td class="n">${esc(f.setsB)}</td>`, `<td class="n">${esc(f.timeoutsB)}</td>`]));
+    rows.push(row([`<th>Overlay unten</th>`, `<td>${esc(f.teamB)}</td>`, `<td class="n">${esc(f.scoreB)}</td>`, `<td class="n">${esc(f.setsA)}</td>`, `<td class="n">${esc(f.timeoutsA)}</td>`]));
+    $("label-home").textContent = `Oben: ${f.teamA || "A"}`;
+    $("label-away").textContent = `Unten: ${f.teamB || "B"}`;
+  } else {
+    rows.push(row(['<td colspan="5">Kein Spiel auf dem Tisch</td>']));
+  }
+  $("match").innerHTML = rows.join("");
+
+  $("trackers").innerHTML = (d.trackers || []).map((t) => {
+    const r = t.reading || {}, online = t.last_seen_s <= 15;
+    const problems = (r.problems || []).length ? `<div class="small warn">${esc(r.problems.join(", "))}</div>` : "";
+    return row([`<td>${esc(t.name || t.id)}${problems}</td>`, `<td>${esc(t.table_end)} / ${esc({ home: "Heim", away: "Gast" }[t.counts_for] ?? t.counts_for)}${t.counts_for && t.side && t.counts_for !== t.side ? ' <span class="small">(Telefon: ' + esc(t.side) + ', gespiegelt)</span>' : ""}</td>`,
+      `<td class="n">${esc(r.goals)}</td>`, `<td class="n">${esc(r.sets)}</td>`, `<td class="n">${esc(r.timeouts)}</td>`,
+      `<td class="n">${r.confidence == null ? "–" : Math.round(r.confidence * 100) + " %"}</td>`, `<td class="small">${esc(t.sync)}</td>`,
+      `<td class="${online ? "ok" : "warn"}">${Math.round(t.last_seen_s)} s</td>`]);
+  }).join("") || row(['<td colspan="8">Keine Tracker</td>']);
+
+  $("activity").innerHTML = (d.activity || []).map((a) => row([
+    `<td>${esc(a.time)}</td>`, `<td class="small">${esc(a.origin)}</td>`,
+    `<td><code>${esc(a.error ? "abgelehnt: " + a.error : JSON.stringify(a.action))}</code></td>`,
+    `<td class="n">${counters(a.home)}</td>`, `<td class="n">${counters(a.away)}</td>`])).join("")
+    || row(['<td colspan="5">Noch nichts</td>']);
+
+  $("feedback-list").innerHTML = (d.feedback || []).map((e) => `<div>${esc(e.time)}: <code>${esc(JSON.stringify(e.feedback))}</code></div>`).join("")
+    || "Noch keins. Gespeichert in " + esc(d.feedback_file);
+}
+
+async function refresh() {
+  try {
+    const res = await fetch("/api/debug", { cache: "no-store" });
+    render(await res.json());
+  } catch (e) {
+    $("meta").innerHTML = `<span class="warn">Server nicht erreichbar: ${esc(e.message)}</span>`;
+  }
+}
+
+$("feedback").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  const num = (k) => form.get(k) === "" ? null : Number(form.get(k));
+  const side = (s) => ({ team: $("label-" + s).textContent, goals: num(s + "_goals"), sets: num(s + "_sets"), timeouts: num(s + "_timeouts") });
+  const body = { top: side("home"), bottom: side("away"), note: form.get("note") };
+  try {
+    const res = await fetch("/api/debug/feedback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const saved = await res.json();
+    $("saved").textContent = res.ok ? `Gespeichert ${saved.saved}` : `Fehler: ${saved.error}`;
+    if (res.ok) e.target.reset();
+    refresh();
+  } catch (err) {
+    $("saved").textContent = `Fehler: ${err.message}`;
+  }
+});
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

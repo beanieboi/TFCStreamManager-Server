@@ -10,7 +10,7 @@ use crate::competition::{Format, Outcome, Scoreboard, SideView};
 
 /// Every field a view carries. Templates can rely on all of them being
 /// present; a missing value is `""`.
-pub const FIELDS: [&str; 32] = [
+pub const FIELDS: [&str; 34] = [
     "tournamentName",
     "table",
     "roundName",
@@ -30,6 +30,8 @@ pub const FIELDS: [&str; 32] = [
     "scoreB",
     "setsA",
     "setsB",
+    "timeoutsA",
+    "timeoutsB",
     "slotA",
     "slotB",
     "gameName",
@@ -43,6 +45,19 @@ pub const FIELDS: [&str; 32] = [
     "setNumber",
     "setsInGame",
     "winner",
+];
+
+/// The fields of side A and side B, pairwise.
+const SIDE_PAIRS: [(&str, &str); 9] = [
+    ("teamA", "teamB"),
+    ("teamAPlayer", "teamBPlayer"),
+    ("teamAPlayer1", "teamBPlayer1"),
+    ("teamAPlayer2", "teamBPlayer2"),
+    ("scoreA", "scoreB"),
+    ("setsA", "setsB"),
+    ("timeoutsA", "timeoutsB"),
+    ("slotA", "slotB"),
+    ("matchPointsA", "matchPointsB"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -110,6 +125,8 @@ impl OverlayView {
         );
         view.set_optional("setsA", scoreboard.home.game_sets);
         view.set_optional("setsB", scoreboard.away.game_sets);
+        view.set("timeoutsA", scoreboard.home.timeouts);
+        view.set("timeoutsB", scoreboard.away.timeouts);
         // Slots name the games of an MTFV Begegnung; a single game has none.
         // A match of several games (MTFV, a Frei race) names the current one.
         if scoreboard.unit.games > 1 {
@@ -136,6 +153,18 @@ impl OverlayView {
             Some(Outcome::Draw) | None => {}
         }
         view
+    }
+
+    /// Exchanges the two sides (Seitenwechsel): what belongs to side A is
+    /// shown as B and the other way round. Only the view changes, never the
+    /// match.
+    pub fn swap_sides(&mut self) {
+        for (a, b) in SIDE_PAIRS {
+            let value_a = self.fields.remove(a).unwrap_or_default();
+            let value_b = self.fields.remove(b).unwrap_or_default();
+            self.fields.insert(a, value_b);
+            self.fields.insert(b, value_a);
+        }
     }
 
     /// `players` holds all names joined; `first` and `second` one each, for
@@ -172,6 +201,7 @@ mod tests {
             score,
             match_points: score,
             game_sets: None,
+            timeouts: 0,
             slot: Slot::doubles(2),
             players: players
                 .iter()
@@ -309,5 +339,33 @@ mod tests {
         );
         assert_eq!(draw.fields["winner"], "");
         assert_eq!(draw.fields["state"], "finished");
+    }
+
+    #[test]
+    fn timeouts_are_fields() {
+        let mut scoreboard = race_scoreboard(None);
+        scoreboard.home.timeouts = 2;
+        let view = OverlayView::from_scoreboard(&scoreboard, &Translations::fixture());
+        assert_eq!(view.fields["timeoutsA"], "2");
+        assert_eq!(view.fields["timeoutsB"], "0");
+    }
+
+    #[test]
+    fn swapping_sides_exchanges_every_pair() {
+        let mut scoreboard = race_scoreboard(None);
+        scoreboard.home.timeouts = 1;
+        let view = OverlayView::from_scoreboard(&scoreboard, &Translations::fixture());
+        let mut swapped = view.clone();
+        swapped.swap_sides();
+        for (a, b) in SIDE_PAIRS {
+            assert_eq!(swapped.fields[a], view.fields[b], "{a}");
+            assert_eq!(swapped.fields[b], view.fields[a], "{b}");
+        }
+        assert_eq!(swapped.fields["teamA"], "Jena");
+        assert_eq!(swapped.fields["timeoutsB"], "1");
+        assert_eq!(swapped.fields["tournamentName"], "Landesliga");
+        assert_eq!(swapped.fields.len(), FIELDS.len());
+        swapped.swap_sides();
+        assert_eq!(swapped, view);
     }
 }

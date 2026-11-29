@@ -7,10 +7,12 @@
 //! Starting a match: `POST /match` (an MTFV Begegnung or a Frei match),
 //! `DELETE /match`, `GET /mtfv/fixtures`.
 //! Tracker phone health: `POST /trackers`, `GET /trackers` (see `trackers`).
+//! A tracker phone that counts the other team than its own setting says gets
+//! `/scoreboard` and `/intents` mirrored (see `Trackers::mirrors`).
 
 use axum::{
-    Json, Router,
-    extract::{Query, State},
+    Extension, Json, Router,
+    extract::{ConnectInfo, Query, State},
     http::StatusCode,
     response::{
         IntoResponse, Response,
@@ -23,6 +25,7 @@ use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::{RwLock, watch};
 
@@ -49,12 +52,26 @@ struct ApiState {
     store: MatchStore,
     mtfv: Arc<MtfvClient>,
     settings: Arc<RwLock<Settings>>,
+    trackers: Trackers,
     shutdown: watch::Receiver<bool>,
+}
+
+/// The client's address, set by the web server (absent in tests).
+type Client = Option<Extension<ConnectInfo<SocketAddr>>>;
+
+impl ApiState {
+    /// Whether `client` is a tracker phone to answer mirrored.
+    fn mirrors(&self, client: &Client) -> bool {
+        client
+            .as_ref()
+            .is_some_and(|Extension(ConnectInfo(addr))| self.trackers.mirrors(addr.ip()))
+    }
 }
 
 /// Routes to nest under `/api`. Open SSE streams end when `shutdown` turns
 /// true, so a graceful shutdown does not wait for them forever.
 pub fn router(services: MatchServices, shutdown: watch::Receiver<bool>) -> Router {
+    let trackers = super::trackers::router(services.trackers.clone(), Some(services.store.clone()));
     Router::new()
         .route(
             "/match",
@@ -71,9 +88,10 @@ pub fn router(services: MatchServices, shutdown: watch::Receiver<bool>) -> Route
             store: services.store,
             mtfv: services.mtfv,
             settings: services.settings,
+            trackers: services.trackers,
             shutdown,
         }))
-        .merge(super::trackers::router(services.trackers))
+        .merge(trackers)
 }
 
 fn error(status: StatusCode, message: impl ToString) -> Response {
@@ -95,11 +113,21 @@ fn command_result(
     store: &MatchStore,
     result: Result<crate::competition::Scoreboard, StoreError>,
 ) -> Response {
+    mirrored_result(store, result, false)
+}
+
+/// [`command_result`], with home and away swapped when `mirror`.
+fn mirrored_result(
+    store: &MatchStore,
+    result: Result<crate::competition::Scoreboard, StoreError>,
+    mirror: bool,
+) -> Response {
+    let view = |sb: crate::competition::Scoreboard| if mirror { sb.mirrored() } else { sb };
     match result {
-        Ok(scoreboard) => Json(scoreboard).into_response(),
+        Ok(scoreboard) => Json(view(scoreboard)).into_response(),
         Err(e @ StoreError::Command(CommandError::Conflict { .. })) => (
             StatusCode::CONFLICT,
-            Json(json!({ "error": e.to_string(), "scoreboard": store.scoreboard() })),
+            Json(json!({ "error": e.to_string(), "scoreboard": store.scoreboard().map(view) })),
         )
             .into_response(),
         Err(e) => e.into_response(),
@@ -113,8 +141,9 @@ async fn get_match(State(state): State<Arc<ApiState>>) -> Response {
     }
 }
 
-async fn get_scoreboard(State(state): State<Arc<ApiState>>) -> Response {
+async fn get_scoreboard(State(state): State<Arc<ApiState>>, client: Client) -> Response {
     match state.store.scoreboard() {
+        Some(scoreboard) if state.mirrors(&client) => Json(scoreboard.mirrored()).into_response(),
         Some(scoreboard) => Json(scoreboard).into_response(),
         None => StoreError::NoMatch.into_response(),
     }
@@ -152,9 +181,20 @@ struct Intent {
     event: Event,
 }
 
-async fn post_intent(State(state): State<Arc<ApiState>>, Json(intent): Json<Intent>) -> Response {
-    let result = state.store.apply(intent.event, intent.revision).await;
-    command_result(&state.store, result)
+async fn post_intent(
+    State(state): State<Arc<ApiState>>,
+    client: Client,
+    Json(intent): Json<Intent>,
+) -> Response {
+    let mirror = state.mirrors(&client);
+    let event = if mirror {
+        tracing::debug!("Tracker intent {:?} mirrored", intent.event);
+        intent.event.mirrored()
+    } else {
+        intent.event
+    };
+    let result = state.store.apply(event, intent.revision).await;
+    mirrored_result(&state.store, result, mirror)
 }
 
 #[derive(Deserialize)]
@@ -604,5 +644,75 @@ mod tests {
 
         shutdown.send(true).unwrap();
         assert!(body.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_tracker_counting_the_other_team_is_answered_mirrored() {
+        use serde_json::Value;
+        let store = MatchStore::in_memory();
+        let (_tx, rx) = watch::channel(false);
+        let trackers = Trackers::default();
+        let app = router(
+            MatchServices {
+                store: store.clone(),
+                mtfv: Arc::new(MtfvClient::with_base_url("http://127.0.0.1:9").unwrap()),
+                settings: Default::default(),
+                trackers: trackers.clone(),
+            },
+            rx,
+        );
+        load(&store).await;
+        let send = |ip: [u8; 4], method: &str, uri: &str, body: Option<Value>| {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .extension(ConnectInfo(SocketAddr::from((ip, 40000))))
+                .body(body.map(|b| Body::from(b.to_string())).unwrap_or_default())
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let res = app.oneshot(req).await.unwrap();
+                let status = res.status();
+                let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                (
+                    status,
+                    serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+                )
+            }
+        };
+        // The phone at end B thinks it counts away.
+        let report = json!({ "id": "b", "ip": "10.0.0.7", "table_end": "B", "side": "away" });
+        send([10, 0, 0, 7], "POST", "/trackers", Some(report)).await;
+        let phone = [10, 0, 0, 7];
+        let goals = || {
+            let sb = store.scoreboard().unwrap();
+            (sb.home.score, sb.away.score)
+        };
+        let revision = || store.scoreboard().unwrap().revision;
+
+        let goal = json!({ "revision": revision(), "type": "goal", "side": "away" });
+        send(phone, "POST", "/intents", Some(goal)).await;
+        assert_eq!(goals(), (0, 1), "home at end A: as sent");
+
+        trackers.set_home_end("B");
+        let (_, board) = send(phone, "GET", "/scoreboard", None).await;
+        assert_eq!(
+            (&board["home"]["score"], &board["away"]["score"]),
+            (&json!(1), &json!(0))
+        );
+        // It sets "its" away goals to 3, keeping home as it reads it.
+        let correct = json!({ "revision": revision(), "type": "correct", "home": 1, "away": 3 });
+        let (status, board) = send(phone, "POST", "/intents", Some(correct)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(goals(), (3, 1), "went to home, the team at end B");
+        assert_eq!(board["away"]["score"], 3, "the phone sees what it sent");
+
+        let (_, board) = send([10, 0, 0, 1], "GET", "/scoreboard", None).await;
+        assert_eq!(board["home"]["score"], 3, "anyone else: not mirrored");
+        let stale = json!({ "revision": 0, "type": "goal", "side": "away" });
+        let (status, board) = send(phone, "POST", "/intents", Some(stale)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(board["scoreboard"]["away"]["score"], 3);
     }
 }

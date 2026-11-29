@@ -58,6 +58,8 @@ fn main() -> glib::ExitCode {
         if let Some(message) = settings_service.migrate_overlay_path(&mut loaded) {
             tracing::info!("{message}");
         }
+        let trackers = crate::services::Trackers::default();
+        trackers.set_home_end(&loaded.tracker_home_end);
         let settings = Arc::new(RwLock::new(loaded));
 
         let api_service = Arc::new(
@@ -71,7 +73,7 @@ fn main() -> glib::ExitCode {
             settings: Arc::clone(&settings),
             store,
             mtfv: Arc::new(MtfvClient::new().expect("Failed to initialize mtfv.de client")),
-            trackers: Default::default(),
+            trackers,
         };
 
         // Create and setup main window

@@ -83,7 +83,7 @@ pub(super) struct FreiControls {
     new_button: gtk4::Button,
 }
 
-/// A value per side with +1 and -1: goals, or sets.
+/// A value per side with +1 and -1: goals, sets or timeouts.
 pub(super) struct CounterRows {
     /// Everything in these rows, to enable or disable them together.
     widgets: Vec<gtk4::Widget>,
@@ -121,9 +121,13 @@ pub(super) struct ScorePanel {
     players_button: gtk4::Button,
     /// MTFV set leagues: on to the next game once the current one is over.
     next_game_button: gtk4::Button,
+    /// Seitenwechsel: exchanges the sides on the overlay only.
+    swap_sides_button: gtk4::ToggleButton,
     goals: CounterRows,
     /// Entered by hand; disabled in a race and where sets are derived (MTFV).
     sets: CounterRows,
+    /// Per set; they start at 0 with every new set.
+    timeouts: CounterRows,
     error: gtk4::Label,
     /// The game last shown, to tell a new game from an update.
     shown_game: RefCell<String>,
@@ -294,7 +298,7 @@ impl MainWindow {
             Rc::clone(&context),
         );
         Self::follow_match_on_the_table(Rc::clone(&context));
-        Self::follow_trackers(tracker_panel, context.match_services.trackers.clone());
+        Self::follow_trackers(tracker_panel, Rc::clone(&context));
         Self::show_overlays(&context);
         Self::restore_competition(&competition_buttons, &context);
 

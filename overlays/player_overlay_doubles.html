@@ -1,5 +1,7 @@
 <!doctype html>
 <!--
+  Sets and timeouts are shown crosswise (row A shows setsB/timeoutsB): the
+  tracker phones read each team's set and timeout counter at the other end.
   Tournament overlay for doubles (Kickertool, Frei), in the layout of
   mtfv_race_42.html. Shows both players of a side on two lines, not the
   team; the team name only stands in while no player is known.
@@ -46,14 +48,16 @@
     font-size: 18px; letter-spacing: 0.02em;
   }
   .row {
-    display: grid; grid-template-columns: 1fr auto auto;
+    display: grid; grid-template-columns: 1fr auto auto auto;
     align-items: center; gap: 16px;
     padding: 10px 16px;
   }
   .row + .row { border-top: 1px solid rgba(99, 177, 220, 0.35); }
   .players { display: flex; flex-direction: column; gap: 2px; }
   .players > div { font-size: 22px; font-weight: 700; line-height: 1.15; }
-  .sets { font-size: 22px; opacity: 0.8; min-width: 28px; text-align: center; }
+  .sets { font-size: 22px; opacity: 0.8; min-width: 28px; text-align: center; white-space: nowrap; }
+  /* Timeouts of the current set, next to the sets */
+  .timeouts { font-size: 22px; opacity: 0.8; text-align: center; white-space: nowrap; }
   .score {
     font-size: 44px; font-weight: 700; min-width: 64px; text-align: center;
     font-variant-numeric: tabular-nums;
@@ -72,7 +76,7 @@
   body.tfc-idle .board,
   .board.tfc-empty,
   .title.tfc-empty, .title > .tfc-empty,
-  .players > .tfc-empty, .sets.tfc-empty, .score.tfc-empty,
+  .players > .tfc-empty, .sets.tfc-empty, .timeouts.tfc-empty, .score.tfc-empty,
   .footer.tfc-empty, .footer > .tfc-empty { display: none; }
   /* " · " between the footer parts that are shown */
   .footer > span:not(.tfc-empty) ~ span:not(.tfc-empty)::before { content: " · "; }
@@ -87,7 +91,8 @@
       <div class="player">{{teamAPlayer2}}</div>
       <div class="team">{{teamA}}</div>
     </div>
-    <div class="sets">{{setsA}}</div>
+    <div class="timeouts">TO: {{timeoutsB}}</div>
+    <div class="sets">Satz: {{setsB}}</div>
     <div class="score">{{scoreA}}</div>
   </div>
   <div class="row">
@@ -96,7 +101,8 @@
       <div class="player">{{teamBPlayer2}}</div>
       <div class="team">{{teamB}}</div>
     </div>
-    <div class="sets">{{setsB}}</div>
+    <div class="timeouts">TO: {{timeoutsA}}</div>
+    <div class="sets">Satz: {{setsA}}</div>
     <div class="score">{{scoreB}}</div>
   </div>
   <div class="footer"><span>{{disciplineName}}</span><span>{{groupName}}</span></div>

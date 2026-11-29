@@ -18,7 +18,10 @@ impl MainWindow {
     ) {
         let result = context
             .runtime
-            .block_on(context.match_services.store.mutate_current(f));
+            .block_on(crate::services::match_store::ORIGIN.scope(
+                "server UI".to_owned(),
+                context.match_services.store.mutate_current(f),
+            ));
         let message = match result {
             Ok(_) => String::new(),
             Err(e) => {
@@ -81,6 +84,36 @@ impl MainWindow {
                 }
             },
         );
+
+        // -1 timeout: a correction to one less, logged and undoable.
+        Self::connect_counter(
+            &context,
+            &panel.timeouts,
+            |side| Event::Timeout { side },
+            |m, side, revision| {
+                let sb = m.scoreboard();
+                match one_less(side, (sb.home.timeouts, sb.away.timeouts)) {
+                    Some((home, away)) => m.apply(Event::CorrectTimeouts { home, away }, revision),
+                    None => Ok(()),
+                }
+            },
+        );
+
+        let ctx = Rc::clone(&context);
+        panel
+            .swap_sides_button
+            .set_active(ctx.overlay.sides_swapped());
+        panel.swap_sides_button.connect_toggled(move |button| {
+            ctx.overlay.set_sides_swapped(button.is_active());
+            tracing::info!(
+                "Seitenwechsel: overlay sides {}",
+                if button.is_active() {
+                    "swapped"
+                } else {
+                    "normal"
+                }
+            );
+        });
 
         let ctx = Rc::clone(&context);
         panel.next_game_button.connect_clicked(move |_| {
@@ -156,6 +189,7 @@ impl MainWindow {
             panel.away_team.set_text("Gast");
             Self::set_counter(&panel.goals, None, false);
             Self::set_counter(&panel.sets, None, false);
+            Self::set_counter(&panel.timeouts, None, false);
             panel.next_game_button.set_visible(false);
             panel.players_button.set_sensitive(false);
             return;
@@ -271,6 +305,11 @@ impl MainWindow {
         let sets = sb.home.game_sets.zip(sb.away.game_sets);
         let has_sets = !matches!(sb.format, Format::Race { .. });
         Self::set_counter(&panel.sets, sets, running && has_sets);
+        Self::set_counter(
+            &panel.timeouts,
+            Some((sb.home.timeouts, sb.away.timeouts)),
+            running,
+        );
         panel.next_game_button.set_visible(sets_league);
         panel
             .next_game_button

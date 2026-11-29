@@ -1,4 +1,5 @@
 mod api;
+mod debug;
 pub mod logging;
 mod match_api;
 pub(crate) mod match_store;

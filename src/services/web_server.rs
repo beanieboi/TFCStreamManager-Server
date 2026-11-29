@@ -110,12 +110,15 @@ impl WebServer {
         tracing::info!("Started on port {}", port);
 
         let handle = self.runtime.spawn(async move {
-            axum::serve(listener, app)
-                .with_graceful_shutdown(async move {
-                    let _ = shutdown_rx.wait_for(|stop| *stop).await;
-                })
-                .await
-                .ok();
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.wait_for(|stop| *stop).await;
+            })
+            .await
+            .ok();
 
             tracing::info!("Server stopped");
         });
@@ -148,27 +151,44 @@ fn app(
         // Superseded by /api/intents; removed once the tablet uses the API.
         .route("/scores", post(handle_scores))
         .with_state(Arc::clone(&state))
+        .merge(super::debug::page())
         .nest(
             "/api",
-            super::match_api::router(match_services, shutdown).merge(overlay_api),
+            super::match_api::router(match_services.clone(), shutdown)
+                .merge(overlay_api)
+                .merge(super::debug::api(super::debug::DebugState {
+                    overlay: state.overlay.clone(),
+                    trackers: match_services.trackers,
+                    feedback: super::logging::log_path().with_file_name("feedback.jsonl"),
+                })),
         )
         .layer(middleware::from_fn(log_requests))
         .layer(CorsLayer::permissive())
 }
 
 /// One line per request: debug when it went well, warn for a client error,
-/// error for a server error. SSE streams are logged when they end.
+/// error for a server error. SSE streams are logged when they end. The
+/// request runs with its origin (client address and app) set, for the match
+/// store's activity log.
 async fn log_requests(req: axum::http::Request<Body>, next: Next) -> impl IntoResponse {
     let method = req.method().clone();
     let uri = req.uri().clone();
     let client = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map_or_else(|| "?".to_owned(), |info| info.0.ip().to_string());
+    let agent = req
         .headers()
-        .get("host")
+        .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_whitespace().next())
         .unwrap_or("?")
         .to_owned();
+    let origin = format!("{method} {} from {client} ({agent})", uri.path());
     let started = std::time::Instant::now();
-    let response = next.run(req).await;
+    let response = super::match_store::ORIGIN
+        .scope(origin, next.run(req))
+        .await;
     let status = response.status();
     let took = started.elapsed().as_millis();
     if status.is_server_error() {
