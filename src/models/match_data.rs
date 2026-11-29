@@ -89,16 +89,26 @@ impl Match {
 
     /// The discipline as shown on the overlay. Kickertool names unnamed
     /// disciplines "[D1] Discipline 1" (or "Disziplin 1"); those are
-    /// replaced by the translation for the number of players per team.
+    /// replaced by the translation for the number of players per team. The
+    /// abbreviation in front of a name ("[HE] Herren-Einzel") is never shown.
     pub fn discipline_label(&self, translations: &Translations) -> String {
+        let name = without_tag(&self.discipline_name);
         if !is_default_discipline_name(&self.discipline_name) {
-            return self.discipline_name.clone();
+            return name.to_owned();
         }
         let players = self.entries.iter().map(|e| e.players.len()).max();
         players
             .and_then(|n| translations.unnamed_discipline(n))
-            .map_or_else(|| self.discipline_name.clone(), str::to_owned)
+            .unwrap_or(name)
+            .to_owned()
     }
+}
+
+/// The name without a leading `[..]` abbreviation.
+fn without_tag(name: &str) -> &str {
+    name.strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .map_or(name, |(_, rest)| rest.trim_start())
 }
 
 /// `[D<n>] Discipline <n>` or `[D<n>] Disziplin <n>`, the name Kickertool
@@ -304,20 +314,21 @@ mod tests {
         );
         assert_eq!(
             with_players("[D1] Discipline 1", &[0, 0]).discipline_label(&t()),
-            "[D1] Discipline 1"
+            "Discipline 1"
         );
     }
 
     #[test]
-    fn named_discipline_is_kept() {
-        for name in [
-            "[HD] Herren-Doppel",
-            "[D1] Damen",
-            "Discipline 1",
-            "[DD] Disziplin 1",
-            "",
+    fn named_discipline_is_shown_without_its_abbreviation() {
+        for (name, shown) in [
+            ("[HE] Herren-Einzel", "Herren-Einzel"),
+            ("[DE] Damen-Einzel", "Damen-Einzel"),
+            ("[D1] Damen", "Damen"),
+            ("[DD] Disziplin 1", "Disziplin 1"),
+            ("Discipline 1", "Discipline 1"),
+            ("", ""),
         ] {
-            assert_eq!(with_players(name, &[2, 2]).discipline_label(&t()), name);
+            assert_eq!(with_players(name, &[2, 2]).discipline_label(&t()), shown);
         }
     }
 
