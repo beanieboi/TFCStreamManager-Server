@@ -146,6 +146,7 @@ A template is HTML and CSS, without a script of its own. The server adds `/overl
 | Placeholders | Filled by |
 |---|---|
 | `{{tournamentName}}`, `{{table}}`, `{{roundName}}`, `{{groupName}}`, `{{disciplineName}}` | labels, where known |
+| `{{bestOf}}` (e.g. `3`) | Kickertool: from the sets needed to win in the match's group; empty for a single set, draws, or differing configurations |
 | `{{teamA}}`, `{{teamB}}`, `{{teamAPlayer}}`, `{{teamBPlayer}}` (players joined with ` / `), `{{teamAPlayer1}}`, `{{teamAPlayer2}}`, `{{teamBPlayer1}}`, `{{teamBPlayer2}}`, `{{scoreA}}`, `{{scoreB}}`, `{{setsA}}`, `{{setsB}}`, `{{timeoutsA}}`, `{{timeoutsB}}` (timeouts in the current set), `{{state}}` (`running`, `finished`), `{{winner}}` | always |
 | `{{matchPointsA}}`, `{{matchPointsB}}`, `{{unitNumber}}`, `{{unitCount}}`, `{{setNumber}}`, `{{setsInGame}}` | games and sets |
 | `{{raceTarget}}`, `{{segmentNumber}}`, `{{segmentCount}}` | a race; segments only with goals per segment set |

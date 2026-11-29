@@ -19,6 +19,8 @@ pub struct Match {
     pub round_name: String,
     #[serde(default, rename = "groupName")]
     pub group_name: String,
+    #[serde(default, rename = "groupId")]
+    pub group_id: String,
     #[serde(default, rename = "startTime")]
     pub start_time: Option<DateTime<Utc>>,
 }
@@ -223,6 +225,7 @@ mod tests {
             discipline_name: String::new(),
             round_name: String::new(),
             group_name: String::new(),
+            group_id: String::new(),
             start_time: None,
         }
     }

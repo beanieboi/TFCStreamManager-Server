@@ -236,6 +236,10 @@ pub struct TableMatch {
     pub units: Vec<UnitSpec>,
     pub lineups: Lineups,
     pub competition: Competition,
+    /// "Best of N" of a Kickertool match, from the tournament. Shown on the
+    /// overlay only; sets are still entered by hand.
+    #[serde(default)]
+    pub best_of: Option<u16>,
     events: Vec<Event>,
     revision: u64,
 }
@@ -298,6 +302,7 @@ impl TableMatch {
             units,
             lineups: Lineups::default(),
             competition,
+            best_of: None,
             events: Vec::new(),
             revision: 0,
         })
@@ -329,6 +334,7 @@ impl TableMatch {
             }],
             lineups: Lineups::default(),
             competition,
+            best_of: None,
             events: Vec::new(),
             revision: 0,
         }
@@ -774,6 +780,7 @@ impl TableMatch {
         };
 
         Scoreboard {
+            best_of: self.best_of,
             revision: self.revision,
             competition: self.competition.key(),
             title: self.labels.title(),
@@ -834,6 +841,7 @@ pub struct Scoreboard {
     pub home: SideView,
     pub away: SideView,
     pub unit: UnitView,
+    pub best_of: Option<u16>,
     pub outcome: Option<Outcome>,
     pub units: Vec<UnitResult>,
 }

@@ -11,7 +11,7 @@ use tokio::time::{Duration, interval};
 
 use super::{KickertoolApiService, MatchStore, Settings};
 use crate::competition::{Competition, MatchFormat};
-use crate::models::{Match, Table, Tournament, Translations};
+use crate::models::{Match, Table, Tournament, TournamentDetails, Translations};
 
 #[derive(Clone)]
 pub struct TableMonitor {
@@ -144,11 +144,29 @@ impl Poll {
         );
 
         // Sets are entered by hand (ADR 0012).
-        let table_match =
+        let mut table_match =
             match_data.to_table_match(&table, tournament, &self.translations, MatchFormat::Sets {});
+        table_match.best_of = self.best_of(&match_data.group_id).await;
         self.store.replace(Some(table_match)).await;
         *last_match = Some(match_id);
         Ok(())
+    }
+
+    /// "Best of N" of the match's group. Only the overlay footer needs it, so
+    /// a failed request does not hold the match back.
+    async fn best_of(&self, group_id: &str) -> Option<u16> {
+        let endpoint = format!("tournaments/{}", self.tournament.id);
+        match self.api.get::<TournamentDetails>(&endpoint).await {
+            Ok(details) => {
+                let best_of = details.best_of(group_id);
+                tracing::info!("Best of for group {group_id:?}: {best_of:?}");
+                best_of
+            }
+            Err(e) => {
+                tracing::warn!("Failed to read the match configuration: {e:#}");
+                None
+            }
+        }
     }
 }
 

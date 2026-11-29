@@ -10,7 +10,7 @@ use crate::competition::{Format, Outcome, Scoreboard, SideView};
 
 /// Every field a view carries. Templates can rely on all of them being
 /// present; a missing value is `""`.
-pub const FIELDS: [&str; 34] = [
+pub const FIELDS: [&str; 35] = [
     "tournamentName",
     "table",
     "roundName",
@@ -45,6 +45,7 @@ pub const FIELDS: [&str; 34] = [
     "setNumber",
     "setsInGame",
     "winner",
+    "bestOf",
 ];
 
 /// The fields of side A and side B, pairwise.
@@ -95,6 +96,7 @@ impl OverlayView {
         view.set("groupName", &labels.group);
         view.set("disciplineName", &labels.discipline);
         view.set("table", &labels.table);
+        view.set_optional("bestOf", scoreboard.best_of);
         view.set(
             "state",
             if scoreboard.outcome.is_some() {
@@ -216,6 +218,7 @@ mod tests {
 
     fn race_scoreboard(outcome: Option<Outcome>) -> Scoreboard {
         Scoreboard {
+            best_of: None,
             revision: 3,
             competition: "mtfv",
             title: "Landesliga".into(),

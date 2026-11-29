@@ -15,5 +15,5 @@ pub use overlay_view::OverlayView;
 pub use paginated_response::PaginatedResponse;
 pub use score_update::ScoreUpdate;
 pub use table::Table;
-pub use tournament::Tournament;
+pub use tournament::{Tournament, TournamentDetails};
 pub use translations::Translations;
