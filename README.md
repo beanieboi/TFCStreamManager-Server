@@ -165,6 +165,57 @@ Values are names and numbers; words like "Abschnitt" belong in the template. The
 
 Pages at `/` reload when another template is selected. The Frei form disables the fields whose placeholder the template for Frei does not use.
 
+## Moving commits to another computer (netcat)
+
+For when the streaming computer cannot push to GitHub: send the commits as a patch over the local network to a computer that can, push from there, then pull here.
+
+The **sender** is the computer with the new commits, the **receiver** the one that pushes. Below, `<sender-ip>` is the sender's address (`ip -4 -br addr`) and `9999` the port.
+
+1. **Sender:** commit everything, then check which commit the receiver is at (`git log --oneline -1` there) and what will be sent:
+
+   ```sh
+   git status --short                      # empty: everything committed
+   git log --oneline <receiver-commit>..HEAD
+   ```
+
+2. **Sender:** open the port for the receiver only (ufw is on and blocks incoming connections):
+
+   ```sh
+   sudo ufw allow from <receiver-ip> to any port 9999 proto tcp
+   ```
+
+3. **Sender:** write the patch, note its checksum, and serve it once:
+
+   ```sh
+   git format-patch --stdout <receiver-commit>..HEAD > /tmp/tfc.patch
+   sha256sum /tmp/tfc.patch
+   nc -v -N -l 9999 < /tmp/tfc.patch       # waits, sends, exits
+   ```
+
+4. **Receiver:** fetch it, compare the checksum, apply and push:
+
+   ```sh
+   nc <sender-ip> 9999 > tfc.patch         # Ctrl+C if it does not exit by itself
+   sha256sum tfc.patch                     # macOS: shasum -a 256 tfc.patch
+   git am tfc.patch
+   git log --oneline -4                    # the new commits on top
+   git push
+   rm tfc.patch
+   ```
+
+   If `git am` fails: `git am --abort`, and check that the receiver is clean and at `<receiver-commit>`.
+
+5. **Sender:** close the port, then pull. The pushed commits have other hashes but the same changes; `--rebase` drops the local copies instead of merging:
+
+   ```sh
+   sudo ufw status numbered                # the 9999 rule, and its (v6) twin if listed
+   sudo ufw delete <number>                # list again before deleting the next one
+   git pull --rebase
+   git status -sb                          # "## main...origin/main", nothing ahead or behind
+   ```
+
+If the receiver cannot connect, nothing reaches `nc -l` on the sender: the port is not open (step 2) or the address is wrong. The reverse direction (`nc -l 9999 > tfc.patch` on the receiver, `nc -N <receiver-ip> 9999 < /tmp/tfc.patch` on the sender) avoids the firewall step here, if the receiver accepts connections. The patch travels unencrypted, to whoever connects first.
+
 ## License
 
 MIT License - see [LICENSE](LICENSE) for details.
