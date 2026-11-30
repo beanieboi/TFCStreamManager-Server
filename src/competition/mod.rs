@@ -2,10 +2,12 @@
 //! event log. See ADRs 0004–0006 in architecture-decisions/tfc-stream-manager.
 
 mod format;
+mod matchball;
 mod modus;
 mod table_match;
 
 pub use format::{Format, MatchFormat, Outcome, SetCount};
+pub use matchball::{Ball, Standing, ball};
 pub use modus::{
     ModusError, Side, Slot, SlotKind, UnitSpec, game_groups, kinds_from_letters, kinds_to_letters,
     parse_modus, race_units,

@@ -66,22 +66,21 @@ struct MatchConfiguration {
 }
 
 impl TournamentDetails {
-    /// "Best of N" in a group. A match does not say which of several
-    /// configurations it uses, so they have to agree. `None` as well for a
-    /// single set and for matches that can end in a draw.
-    pub fn best_of(&self, group_id: &str) -> Option<u16> {
+    /// Sets needed to win a match in a group. A match does not say which of
+    /// several configurations it uses, so they have to agree. `None` as
+    /// well for matches that can end in a draw.
+    pub fn sets_to_win(&self, group_id: &str) -> Option<u16> {
         let group = self
             .disciplines
             .iter()
             .flat_map(|d| &d.stages)
             .flat_map(|s| &s.groups)
             .find(|g| g.id == group_id)?;
-        let mut configurations = group.options.match_configurations.iter().map(|c| {
-            c.num_sets
-                .filter(|&sets| sets > 1 && c.draw != Some(true))
-                .and_then(|sets| sets.checked_mul(2))
-                .map(|twice| twice - 1)
-        });
+        let mut configurations = group
+            .options
+            .match_configurations
+            .iter()
+            .map(|c| c.num_sets.filter(|&sets| sets > 0 && c.draw != Some(true)));
         let first = configurations.next()??;
         configurations
             .all(|other| other == Some(first))
@@ -131,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn best_of_from_the_group_of_the_match() {
+    fn sets_to_win_from_the_group_of_the_match() {
         let details: TournamentDetails = serde_json::from_str(
             r#"{"disciplines": [{"id": "d", "stages": [{"id": "s", "groups": [
                 {"id": "three", "options": {"matchConfigurations": [{"numSets": 2, "draw": false}]}},
@@ -143,10 +142,11 @@ mod tests {
             ]}]}]}"#,
         )
         .unwrap();
-        assert_eq!(details.best_of("three"), Some(3));
-        assert_eq!(details.best_of("five"), Some(5));
-        for group in ["mixed", "single", "draw", "bare", "unknown", ""] {
-            assert_eq!(details.best_of(group), None, "{group}");
+        assert_eq!(details.sets_to_win("three"), Some(2));
+        assert_eq!(details.sets_to_win("five"), Some(3));
+        assert_eq!(details.sets_to_win("single"), Some(1));
+        for group in ["mixed", "draw", "bare", "unknown", ""] {
+            assert_eq!(details.sets_to_win(group), None, "{group}");
         }
     }
 

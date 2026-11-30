@@ -6,11 +6,11 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 use super::Translations;
-use crate::competition::{Format, Outcome, Scoreboard, SideView};
+use crate::competition::{Ball, Format, Outcome, Scoreboard, SideView, Standing, ball};
 
 /// Every field a view carries. Templates can rely on all of them being
 /// present; a missing value is `""`.
-pub const FIELDS: [&str; 35] = [
+pub const FIELDS: [&str; 37] = [
     "tournamentName",
     "table",
     "roundName",
@@ -46,6 +46,8 @@ pub const FIELDS: [&str; 35] = [
     "setsInGame",
     "winner",
     "bestOf",
+    "matchball",
+    "setball",
 ];
 
 /// The fields of side A and side B, pairwise.
@@ -96,7 +98,9 @@ impl OverlayView {
         view.set("groupName", &labels.group);
         view.set("disciplineName", &labels.discipline);
         view.set("table", &labels.table);
-        view.set_optional("bestOf", scoreboard.best_of);
+        if let Some(sets_to_win) = scoreboard.sets_to_win {
+            view.set_match_state(scoreboard, sets_to_win);
+        }
         view.set(
             "state",
             if scoreboard.outcome.is_some() {
@@ -155,6 +159,25 @@ impl OverlayView {
             Some(Outcome::Draw) | None => {}
         }
         view
+    }
+
+    /// "Best of N", "Matchball" and "Satzball"; none of them for a single set.
+    fn set_match_state(&mut self, scoreboard: &Scoreboard, sets_to_win: u16) {
+        if sets_to_win > 1 {
+            self.set("bestOf", sets_to_win.saturating_mul(2) - 1);
+        }
+        // Sets are paired with goals as the Kickertool templates show them:
+        // crosswise, the row of side A shows the sets of side B.
+        let standing = |goals: &SideView, sets: &SideView| Standing {
+            goals: goals.score,
+            sets: sets.game_sets.unwrap_or(0),
+        };
+        let (home, away) = (&scoreboard.home, &scoreboard.away);
+        match ball(sets_to_win, standing(home, away), standing(away, home)) {
+            Some(Ball::Match) => self.set("matchball", "Matchball"),
+            Some(Ball::Set) => self.set("setball", "Satzball"),
+            None => {}
+        }
     }
 
     /// Exchanges the two sides (Seitenwechsel): what belongs to side A is
@@ -218,7 +241,7 @@ mod tests {
 
     fn race_scoreboard(outcome: Option<Outcome>) -> Scoreboard {
         Scoreboard {
-            best_of: None,
+            sets_to_win: None,
             revision: 3,
             competition: "mtfv",
             title: "Landesliga".into(),
@@ -244,6 +267,27 @@ mod tests {
             outcome,
             units: vec![],
         }
+    }
+
+    #[test]
+    fn matchball_pairs_goals_with_the_sets_shown_beside_them() {
+        let mut scoreboard = race_scoreboard(None);
+        scoreboard.format = Format::ManualSets;
+        scoreboard.sets_to_win = Some(2);
+        scoreboard.home.score = 4;
+        scoreboard.away.score = 1;
+        scoreboard.home.game_sets = Some(0);
+        scoreboard.away.game_sets = Some(1);
+        let view = OverlayView::from_scoreboard(&scoreboard, &Translations::fixture());
+        assert_eq!(view.fields["bestOf"], "3");
+        assert_eq!(view.fields["matchball"], "Matchball");
+        assert_eq!(view.fields["setball"], "");
+
+        scoreboard.home.game_sets = Some(1);
+        scoreboard.away.game_sets = Some(0);
+        let view = OverlayView::from_scoreboard(&scoreboard, &Translations::fixture());
+        assert_eq!(view.fields["matchball"], "");
+        assert_eq!(view.fields["setball"], "Satzball");
     }
 
     #[test]

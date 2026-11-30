@@ -146,21 +146,21 @@ impl Poll {
         // Sets are entered by hand (ADR 0012).
         let mut table_match =
             match_data.to_table_match(&table, tournament, &self.translations, MatchFormat::Sets {});
-        table_match.best_of = self.best_of(&match_data.group_id).await;
+        table_match.sets_to_win = self.sets_to_win(&match_data.group_id).await;
         self.store.replace(Some(table_match)).await;
         *last_match = Some(match_id);
         Ok(())
     }
 
-    /// "Best of N" of the match's group. Only the overlay footer needs it, so
-    /// a failed request does not hold the match back.
-    async fn best_of(&self, group_id: &str) -> Option<u16> {
+    /// Sets needed to win in the match's group. Only the overlay footer needs
+    /// it, so a failed request does not hold the match back.
+    async fn sets_to_win(&self, group_id: &str) -> Option<u16> {
         let endpoint = format!("tournaments/{}", self.tournament.id);
         match self.api.get::<TournamentDetails>(&endpoint).await {
             Ok(details) => {
-                let best_of = details.best_of(group_id);
-                tracing::info!("Best of for group {group_id:?}: {best_of:?}");
-                best_of
+                let sets = details.sets_to_win(group_id);
+                tracing::info!("Sets to win for group {group_id:?}: {sets:?}");
+                sets
             }
             Err(e) => {
                 tracing::warn!("Failed to read the match configuration: {e:#}");
