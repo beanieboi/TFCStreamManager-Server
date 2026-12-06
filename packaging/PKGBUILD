@@ -12,22 +12,24 @@ makedepends=(cargo pkgconf)
 options=(!lto !debug)
 
 _app_id=com.benfritsch.TFCStreamManager
+# CI sets its own, cached between builds.
+_target="${CARGO_TARGET_DIR:-$srcdir/target}"
 
 build() {
   cd "$startdir/.."
-  export CARGO_TARGET_DIR="$srcdir/target"
+  export CARGO_TARGET_DIR="$_target"
   cargo build --release --locked
 }
 
 check() {
   cd "$startdir/.."
-  export CARGO_TARGET_DIR="$srcdir/target"
+  export CARGO_TARGET_DIR="$_target"
   cargo test --release --locked
 }
 
 package() {
   cd "$startdir/.."
-  install -Dm755 "$srcdir/target/release/tfc_stream_manager" "$pkgdir/usr/bin/tfc_stream_manager"
+  install -Dm755 "$_target/release/tfc_stream_manager" "$pkgdir/usr/bin/tfc_stream_manager"
   install -Dm644 "packaging/$_app_id.desktop" "$pkgdir/usr/share/applications/$_app_id.desktop"
   install -Dm644 "packaging/$_app_id.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/$_app_id.png"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

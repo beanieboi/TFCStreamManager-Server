@@ -30,6 +30,22 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      # Arch updates Rust often; a new compiler starts a new cache.
+      - name: Read the Rust version
+        id: rust
+        run: echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      # Downloaded crates and the build output, so a release recompiles only
+      # what changed. Inside the workspace, so the builder user owns it.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .cache/cargo/registry
+            .cache/cargo/git
+            .cache/target
+          key: package-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: package-${{ steps.rust.outputs.version }}-
+
       - name: Check the tag against Cargo.toml
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -39,12 +55,17 @@ jobs:
             exit 1
           fi
 
+      # --nocheck: CI tests the same commit on main.
       - name: Build the package
         run: |
           useradd -m builder
+          mkdir -p .cache/cargo .cache/target
           chown -R builder "$GITHUB_WORKSPACE"
           cd packaging
-          sudo -u builder makepkg --noconfirm
+          sudo -u builder env \
+            CARGO_HOME="$GITHUB_WORKSPACE/.cache/cargo" \
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/.cache/target" \
+            makepkg --noconfirm --nocheck
           ls -l *.pkg.tar.zst
 
       - uses: actions/upload-artifact@v4
