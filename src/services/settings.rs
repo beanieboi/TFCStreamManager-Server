@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
-use directories::ProjectDirs;
+use directories::{ProjectDirs, UserDirs};
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::OverlayLibrary;
 use crate::competition::{CompetitionKind, SlotKind, kinds_from_letters};
@@ -44,7 +44,7 @@ pub struct Settings {
     pub port: u16,
     #[serde(default = "default_refresh_interval")]
     pub refresh_interval: u32,
-    /// The overlay folder; `None` is `overlays/` in the config dir.
+    /// The overlay folder; `None` is [`SettingsService::default_overlay_dir`].
     #[serde(default)]
     pub overlay_dir: Option<PathBuf>,
     #[serde(default)]
@@ -140,8 +140,15 @@ impl Default for Settings {
 pub struct SettingsService {
     config_dir: PathBuf,
     settings_path: PathBuf,
+    /// The folder the operator works in: the overlays.
+    user_dir: PathBuf,
     overlays: OverlayLibrary,
 }
+
+/// Where the overlays were before they moved to the user folder.
+const OLD_OVERLAY_DIR: &str = "overlays";
+const USER_DIR: &str = "TFC StreamManager";
+const OVERLAY_DIR: &str = "Overlays";
 
 impl SettingsService {
     fn keyring_entry(&self) -> Result<Entry> {
@@ -157,11 +164,16 @@ impl SettingsService {
         fs::create_dir_all(&config_dir)?;
 
         let settings_path = config_dir.join("settings.json");
+        // Documents, not a hidden folder: overlays are edited by hand.
+        let user_dir = UserDirs::new()
+            .map(|u| u.document_dir().unwrap_or(u.home_dir()).join(USER_DIR))
+            .unwrap_or_else(|| config_dir.clone());
 
         Ok(Self {
-            overlays: OverlayLibrary::new(config_dir.join("overlays")),
+            overlays: OverlayLibrary::new(user_dir.join(OVERLAY_DIR)),
             config_dir,
             settings_path,
+            user_dir,
         })
     }
 
@@ -245,13 +257,53 @@ impl SettingsService {
         settings
             .overlay_dir
             .clone()
-            .unwrap_or_else(|| self.config_dir.join("overlays"))
+            .unwrap_or_else(|| self.default_overlay_dir())
+    }
+
+    /// `Overlays/` in the user folder (`~/Dokumente/TFC StreamManager`).
+    pub fn default_overlay_dir(&self) -> PathBuf {
+        self.user_dir.join(OVERLAY_DIR)
+    }
+
+    /// Moves the overlays from the config folder, where they used to be by
+    /// default, to the user folder. Only for the default folder, and only
+    /// once: a new folder that exists already is left alone.
+    pub fn migrate_overlays(&self, settings: &Settings) {
+        if settings.overlay_dir.is_some() {
+            return;
+        }
+        let old = self.config_dir.join(OLD_OVERLAY_DIR);
+        let new = self.default_overlay_dir();
+        match move_dir(&old, &new) {
+            Ok(true) => {
+                tracing::info!("Overlays moved from {} to {}", old.display(), new.display())
+            }
+            Ok(false) => {}
+            Err(e) => tracing::error!(
+                "Overlays not moved from {} to {}: {e:#}",
+                old.display(),
+                new.display()
+            ),
+        }
     }
 
     /// Switches to the settings' overlay folder.
     pub fn use_overlay_dir(&self, settings: &Settings) {
         self.overlays.set_dir(self.overlay_dir(settings));
     }
+}
+
+/// Moves `old` to `new` when `old` has files and `new` does not exist yet.
+fn move_dir(old: &Path, new: &Path) -> Result<bool> {
+    let has_files = fs::read_dir(old).is_ok_and(|mut entries| entries.next().is_some());
+    if !has_files || new.exists() {
+        return Ok(false);
+    }
+    if let Some(parent) = new.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(old, new)?;
+    Ok(true)
 }
 
 impl Default for SettingsService {
@@ -263,6 +315,24 @@ impl Default for SettingsService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlays_move_once() {
+        let root = crate::services::overlays::tests::temp_dir("move");
+        let (old, new) = (root.join("old"), root.join("docs/TFC/Overlays"));
+        assert!(!move_dir(&old, &new).unwrap(), "nothing to move");
+        fs::create_dir_all(old.join("sub")).unwrap();
+        fs::write(old.join("a.html"), "a").unwrap();
+        fs::write(old.join("sub/b.css"), "b").unwrap();
+        assert!(move_dir(&old, &new).unwrap());
+        assert_eq!(fs::read_to_string(new.join("sub/b.css")).unwrap(), "b");
+        assert!(!old.exists());
+
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("c.html"), "c").unwrap();
+        assert!(!move_dir(&old, &new).unwrap(), "the new folder exists");
+        assert!(old.join("c.html").exists());
+    }
 
     #[test]
     fn default_settings() {

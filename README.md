@@ -143,11 +143,11 @@ Settings are stored in `~/.config/TFCStreamManager/`:
 | `race_segment` | `6` | Goals per race segment; the segments follow (42 in sixes: 7). `0`: none |
 | `race_games` | `DDEDEDD` | Frei races: the game of each segment, `D` (Doppel) or `E` (Einzel); missing segments are Doppel |
 | `mtfv_league` | `null` | The MTFV league last chosen |
-| `overlay_dir` | `null` | The overlay folder; `null` is `overlays/` in the config directory |
+| `overlay_dir` | `null` | The overlay folder; `null` is `TFC StreamManager/Overlays` in the documents folder |
 
 ### Overlay Templates
 
-All templates come from one folder, the overlay folder: `overlays/` in the config directory unless another one is chosen in the settings ("Overlay-Ordner", "Wählen…"). No templates ship with the app; they are maintained separately, so none go stale inside it. An empty folder means no overlay.
+All templates come from one folder, the overlay folder: `~/Dokumente/TFC StreamManager/Overlays` (the documents folder of the desktop, `~/Documents` in English) unless another one is chosen in the settings ("Overlay-Ordner", "Wählen…"). No templates ship with the app; they are maintained separately, so none go stale inside it. An empty folder means no overlay.
 
 The club's templates are kept in [`overlays/`](overlays) in this repository (Turnier Einzel, Turnier Doppel, MTFV Race 42, MTFV Sätze). Copy them into the overlay folder, or choose `overlays/` itself as the overlay folder to work on them.
 

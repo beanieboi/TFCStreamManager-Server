@@ -55,6 +55,7 @@ fn main() -> glib::ExitCode {
             Arc::new(SettingsService::new().expect("Failed to initialize settings service"));
 
         let loaded = settings_service.load();
+        settings_service.migrate_overlays(&loaded);
         // Templates only come from the overlay folder (ADR 0010).
         settings_service.use_overlay_dir(&loaded);
         let trackers = crate::services::Trackers::default();
