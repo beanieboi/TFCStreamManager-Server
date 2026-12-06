@@ -160,33 +160,10 @@ async fn post_feedback(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::competition::test_support::sample_match;
     use crate::competition::{Event, Side};
     use crate::services::MatchStore;
-    use crate::services::match_store::tests::sample_match;
-    use axum::body::{Body, to_bytes};
-    use axum::http::Request;
-    use tower::ServiceExt;
-
-    async fn call(
-        app: &Router,
-        method: &str,
-        uri: &str,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        let req = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header("content-type", "application/json")
-            .body(body.map(|b| Body::from(b.to_string())).unwrap_or_default())
-            .unwrap();
-        let res = app.clone().oneshot(req).await.unwrap();
-        let status = res.status();
-        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
-    }
+    use crate::test_support::call;
 
     #[tokio::test]
     async fn shows_the_match_its_changes_and_stores_feedback() {

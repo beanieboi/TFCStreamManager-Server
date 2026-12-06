@@ -1,31 +1,10 @@
 use super::*;
-use axum::body::{Body, to_bytes};
-use axum::http::Request;
-use tower::ServiceExt;
-
-async fn call(
-    app: &Router,
-    method: &str,
-    uri: &str,
-    body: Option<&str>,
-) -> (StatusCode, serde_json::Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("content-type", "application/json")
-        .body(body.map(|b| Body::from(b.to_owned())).unwrap_or_default())
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    let status = res.status();
-    let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
-    let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
-    (status, json)
-}
+use crate::competition::MatchFormat;
+use crate::competition::test_support::frei;
+use crate::test_support::call;
 
 async fn post(app: &Router, body: serde_json::Value) -> StatusCode {
-    call(app, "POST", "/trackers", Some(&body.to_string()))
-        .await
-        .0
+    call(app, "POST", "/trackers", Some(body)).await.0
 }
 
 fn full_report() -> serde_json::Value {
@@ -159,18 +138,8 @@ fn timeout_report(id: &str, side: &str, timeouts: Option<u32>) -> serde_json::Va
 
 #[tokio::test]
 async fn steady_sets_go_to_a_new_match_at_once() {
-    use crate::competition::{Competition, Labels, MatchFormat, TableMatch, Team};
     let store = MatchStore::in_memory();
-    let new_match = || {
-        TableMatch::single_game(
-            Competition::Manual,
-            Labels::default(),
-            Team::named("A"),
-            Team::named("B"),
-            false,
-            MatchFormat::Sets {},
-        )
-    };
+    let new_match = || frei(MatchFormat::Sets {}, false);
     store.replace(Some(new_match())).await;
     let app = router(Trackers::default(), store.clone());
     let report = json!({ "id": "b", "side": "away", "reading": { "sets": 1, "timeouts": 2 } });
@@ -194,7 +163,7 @@ async fn steady_sets_go_to_a_new_match_at_once() {
 
 #[tokio::test]
 async fn steady_timeouts_go_to_the_phones_side() {
-    use crate::services::match_store::tests::sample_match;
+    use crate::competition::test_support::sample_match;
     let store = MatchStore::in_memory();
     store.replace(Some(sample_match())).await;
     let app = router(Trackers::default(), store.clone());
@@ -226,7 +195,7 @@ async fn steady_timeouts_go_to_the_phones_side() {
 
 #[tokio::test]
 async fn the_server_decides_which_team_a_phone_counts() {
-    use crate::services::match_store::tests::sample_match;
+    use crate::competition::test_support::sample_match;
     let store = MatchStore::in_memory();
     store.replace(Some(sample_match())).await;
     let trackers = Trackers::default();
@@ -263,7 +232,7 @@ async fn the_server_decides_which_team_a_phone_counts() {
 
 #[tokio::test]
 async fn switching_the_home_end_takes_the_readings_at_once() {
-    use crate::services::match_store::tests::sample_match;
+    use crate::competition::test_support::sample_match;
     let store = MatchStore::in_memory();
     store.replace(Some(sample_match())).await;
     let trackers = Trackers::default();

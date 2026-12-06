@@ -20,4 +20,4 @@ pub use table_match::{
 };
 
 #[cfg(test)]
-pub(crate) use table_match::tests as test_support;
+pub(crate) mod test_support;

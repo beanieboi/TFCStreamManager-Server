@@ -1,20 +1,6 @@
 use super::*;
+use crate::competition::test_support::{LANDESLIGA, frei, goal, play_unit, team};
 use crate::competition::{Outcome, parse_modus};
-
-pub fn team(id: &str, players: &[(&str, &str)]) -> Team {
-    Team {
-        id: id.into(),
-        name: format!("Team {id}"),
-        roster: players
-            .iter()
-            .map(|(pid, name)| Player {
-                id: (*pid).into(),
-                first_name: (*name).into(),
-                last_name: "X".into(),
-            })
-            .collect(),
-    }
-}
 
 fn with_modus(format: Format, modus: &str) -> TableMatch {
     TableMatch::new(
@@ -31,34 +17,9 @@ fn with_modus(format: Format, modus: &str) -> TableMatch {
     .unwrap()
 }
 
-pub fn goal(m: &mut TableMatch, side: Side) {
-    let rev = m.revision();
-    m.apply(Event::Goal { side }, rev).unwrap();
-}
-
-/// Plays one unit so that it ends exactly at (home, away): the side that
-/// ends lower (running total in a race, unit score otherwise) scores
-/// first, so the unit ends on the other side's last goal.
-pub fn play_unit(m: &mut TableMatch, home: u16, away: u16) {
-    let (base_h, base_a) = match m.format {
-        Format::Race { .. } => m.progress().totals(),
-        Format::Sets { .. } | Format::ManualSets => (0, 0),
-    };
-    let order = if base_h + home >= base_a + away {
-        [(Side::Away, away), (Side::Home, home)]
-    } else {
-        [(Side::Home, home), (Side::Away, away)]
-    };
-    for (side, n) in order {
-        for _ in 0..n {
-            goal(m, side);
-        }
-    }
-}
-
 #[test]
 fn race_from_adr_example() {
-    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), LANDESLIGA);
     // running totals 6:3 12:10 18:13 24:15 30:23 35:36 42:40
     for (h, a) in [(6, 3), (6, 7), (6, 3), (6, 2), (6, 8), (5, 13), (7, 4)] {
         play_unit(&mut m, h, a);
@@ -72,7 +33,7 @@ fn race_from_adr_example() {
 
 #[test]
 fn race_segment_advances_on_leader_threshold() {
-    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), LANDESLIGA);
     for _ in 0..5 {
         goal(&mut m, Side::Home);
     }
@@ -87,7 +48,7 @@ fn race_segment_advances_on_leader_threshold() {
 
 #[test]
 fn race_draw_at_41() {
-    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), LANDESLIGA);
     for (h, a) in [(6, 5), (5, 7), (7, 3), (6, 3), (6, 7), (6, 8), (5, 8)] {
         play_unit(&mut m, h, a);
     }
@@ -103,7 +64,7 @@ fn race_draw_at_41() {
 
 #[test]
 fn undo_crosses_segment_boundary() {
-    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), LANDESLIGA);
     for _ in 0..6 {
         goal(&mut m, Side::Away);
     }
@@ -286,23 +247,12 @@ fn lineups_are_validated_and_resolved() {
 
 #[test]
 fn persists_and_restores() {
-    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), LANDESLIGA);
     play_unit(&mut m, 6, 2);
     let json = serde_json::to_string(&m).unwrap();
     let back: TableMatch = serde_json::from_str(&json).unwrap();
     assert_eq!(back, m);
     assert_eq!(back.progress().totals(), (6, 2));
-}
-
-fn single(format: MatchFormat) -> TableMatch {
-    TableMatch::single_game(
-        Competition::Manual,
-        Labels::default(),
-        Team::named("A"),
-        Team::named("B"),
-        false,
-        format,
-    )
 }
 
 fn correct(m: &mut TableMatch, home: u16, away: u16) -> Result<(), CommandError> {
@@ -312,7 +262,7 @@ fn correct(m: &mut TableMatch, home: u16, away: u16) -> Result<(), CommandError>
 
 #[test]
 fn manual_sets_never_end_by_goals() {
-    let mut m = single(MatchFormat::Sets {});
+    let mut m = frei(MatchFormat::Sets {}, false);
     assert_eq!(m.units.len(), 1);
     for _ in 0..12 {
         goal(&mut m, Side::Home);
@@ -327,7 +277,7 @@ fn manual_sets_never_end_by_goals() {
 
 #[test]
 fn a_set_entered_by_hand_starts_the_next_at_zero() {
-    let mut m = single(MatchFormat::Sets {});
+    let mut m = frei(MatchFormat::Sets {}, false);
     correct(&mut m, 5, 3).unwrap();
     won(&mut m, Side::Home);
     let sb = m.scoreboard();
@@ -355,7 +305,7 @@ fn a_set_entered_by_hand_starts_the_next_at_zero() {
 
 #[test]
 fn finish_decides_by_sets() {
-    let mut m = single(MatchFormat::Sets {});
+    let mut m = frei(MatchFormat::Sets {}, false);
     won(&mut m, Side::Away);
     goal(&mut m, Side::Home);
     let rev = m.revision();
@@ -370,10 +320,13 @@ fn finish_decides_by_sets() {
 
 #[test]
 fn sets_are_only_entered_by_hand_in_manual_sets() {
-    let mut race = single(MatchFormat::Race {
-        target: 10,
-        segment: 0,
-    });
+    let mut race = frei(
+        MatchFormat::Race {
+            target: 10,
+            segment: 0,
+        },
+        false,
+    );
     assert_eq!(
         race.apply(Event::SetWon { side: Side::Home }, 0),
         Err(CommandError::SetsNotManual)
@@ -387,7 +340,7 @@ fn sets_are_only_entered_by_hand_in_manual_sets() {
 
 #[test]
 fn correct_in_a_race_sets_the_totals() {
-    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), LANDESLIGA);
     correct(&mut m, 14, 9).unwrap();
     let sb = m.scoreboard();
     assert_eq!((sb.home.score, sb.away.score), (14, 9));
@@ -399,10 +352,13 @@ fn correct_in_a_race_sets_the_totals() {
 
 #[test]
 fn format_change_replays_the_log() {
-    let mut m = single(MatchFormat::Race {
-        target: 10,
-        segment: 0,
-    });
+    let mut m = frei(
+        MatchFormat::Race {
+            target: 10,
+            segment: 0,
+        },
+        false,
+    );
     correct(&mut m, 4, 2).unwrap();
     assert_eq!(m.scoreboard().outcome, None);
     let rev = m.revision();
@@ -445,7 +401,7 @@ fn mtfv_format_is_fixed() {
 
 #[test]
 fn setup_changes_names_and_labels() {
-    let mut m = single(MatchFormat::Sets {});
+    let mut m = frei(MatchFormat::Sets {}, false);
     let labels = Labels {
         tournament: "Cup".into(),
         round: "Finale".into(),
@@ -495,7 +451,7 @@ fn race_target_changes_and_replays() {
         }
     );
     assert_eq!(m.scoreboard().outcome, Some(Outcome::Home));
-    let mut sets = single(MatchFormat::Sets {});
+    let mut sets = frei(MatchFormat::Sets {}, false);
     assert_eq!(sets.set_race(30, 6, 0), Err(CommandError::NotARace));
 }
 
@@ -511,7 +467,7 @@ fn timeouts(m: &TableMatch) -> (u16, u16) {
 
 #[test]
 fn timeouts_count_per_set_and_undo() {
-    let mut m = single(MatchFormat::Sets {});
+    let mut m = frei(MatchFormat::Sets {}, false);
     timeout(&mut m, Side::Home).unwrap();
     goal(&mut m, Side::Away);
     timeout(&mut m, Side::Away).unwrap();
@@ -552,7 +508,7 @@ fn timeouts_start_again_in_the_next_set_of_a_league_game() {
 
 #[test]
 fn no_timeouts_after_the_match() {
-    let mut m = single(MatchFormat::Sets {});
+    let mut m = frei(MatchFormat::Sets {}, false);
     let rev = m.revision();
     m.apply(Event::Finish, rev).unwrap();
     assert_eq!(timeout(&mut m, Side::Home), Err(CommandError::Finished));

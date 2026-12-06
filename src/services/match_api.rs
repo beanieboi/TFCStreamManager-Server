@@ -334,8 +334,8 @@ async fn clear_match(State(state): State<Arc<ApiState>>) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::SseReader;
-    use axum::body::{Body, to_bytes};
+    use crate::test_support::{SseReader, call, json_request, match_services, send};
+    use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
 
@@ -346,20 +346,7 @@ mod tests {
     fn app() -> (Router, MatchStore, watch::Sender<bool>) {
         let store = MatchStore::in_memory();
         let (tx, rx) = watch::channel(false);
-        let mtfv = Arc::new(MtfvClient::with_base_url("http://127.0.0.1:9").unwrap());
-        (
-            router(
-                MatchServices {
-                    store: store.clone(),
-                    mtfv,
-                    settings: Default::default(),
-                    trackers: Default::default(),
-                },
-                rx,
-            ),
-            store,
-            tx,
-        )
+        (router(match_services(store.clone()), rx), store, tx)
     }
 
     async fn load(store: &MatchStore) {
@@ -382,25 +369,6 @@ mod tests {
         store.replace(Some(table_match)).await;
     }
 
-    async fn call(
-        app: &Router,
-        method: &str,
-        uri: &str,
-        body: Option<&str>,
-    ) -> (StatusCode, serde_json::Value) {
-        let req = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header("content-type", "application/json")
-            .body(body.map(|b| Body::from(b.to_owned())).unwrap_or_default())
-            .unwrap();
-        let res = app.clone().oneshot(req).await.unwrap();
-        let status = res.status();
-        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
-        let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
-        (status, json)
-    }
-
     #[tokio::test]
     async fn reads_are_404_without_a_match() {
         let (app, _, _) = app();
@@ -416,7 +384,7 @@ mod tests {
             &app,
             "POST",
             "/intents",
-            Some(r#"{"revision":0,"type":"undo"}"#),
+            Some(json!({"revision":0,"type":"undo"})),
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
@@ -426,9 +394,9 @@ mod tests {
     async fn goal_then_stale_retry_conflicts() {
         let (app, store, _) = app();
         load(&store).await;
-        let goal = r#"{"revision":0,"type":"goal","side":"home"}"#;
+        let goal = json!({"revision": 0, "type": "goal", "side": "home"});
 
-        let (status, body) = call(&app, "POST", "/intents", Some(goal)).await;
+        let (status, body) = call(&app, "POST", "/intents", Some(goal.clone())).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["revision"], 1);
         assert_eq!(body["home"]["score"], 1);
@@ -447,7 +415,7 @@ mod tests {
             &app,
             "POST",
             "/intents",
-            Some(r#"{"revision":0,"type":"undo"}"#),
+            Some(json!({"revision":0,"type":"undo"})),
         )
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -462,7 +430,7 @@ mod tests {
             &app,
             "PUT",
             "/lineups",
-            Some(r#"{"revision":0,"side":"home","slot":"D1","players":["1","2"]}"#),
+            Some(json!({"revision":0,"side":"home","slot":"D1","players":["1","2"]})),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -473,7 +441,7 @@ mod tests {
             &app,
             "PUT",
             "/lineups",
-            Some(r#"{"revision":1,"side":"away","slot":"D1","players":["Max Muster"]}"#),
+            Some(json!({"revision":1,"side":"away","slot":"D1","players":["Max Muster"]})),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -483,7 +451,7 @@ mod tests {
             &app,
             "PUT",
             "/lineups",
-            Some(r#"{"revision":2,"side":"away","slot":"E1","players":["A","B"]}"#),
+            Some(json!({"revision":2,"side":"away","slot":"E1","players":["A","B"]})),
         )
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -496,10 +464,7 @@ mod tests {
             &app,
             "POST",
             "/match",
-            Some(
-                &json!({"home": "A", "away": "B", "format": {"kind": "race", "target": 5}})
-                    .to_string(),
-            ),
+            Some(json!({"home": "A", "away": "B", "format": {"kind": "race", "target": 5}})),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED);
@@ -513,9 +478,7 @@ mod tests {
             &app,
             "PUT",
             "/setup",
-            Some(
-                &json!({"revision": 0, "labels": {"tournament": "Cup"}, "home": "Ann"}).to_string(),
-            ),
+            Some(json!({"revision": 0, "labels": {"tournament": "Cup"}, "home": "Ann"})),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -527,7 +490,7 @@ mod tests {
             &app,
             "POST",
             "/intents",
-            Some(&json!({"revision": 1, "type": "correct", "home": 4, "away": 2}).to_string()),
+            Some(json!({"revision": 1, "type": "correct", "home": 4, "away": 2})),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -540,7 +503,7 @@ mod tests {
             &app,
             "PUT",
             "/format",
-            Some(&json!({"revision": 2, "format": {"kind": "race", "target": 4}}).to_string()),
+            Some(json!({"revision": 2, "format": {"kind": "race", "target": 4}})),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -550,10 +513,7 @@ mod tests {
             &app,
             "PUT",
             "/lineups",
-            Some(
-                &json!({"revision": 3, "side": "home", "slot": "D1", "players": ["Max Muster"]})
-                    .to_string(),
-            ),
+            Some(json!({"revision": 3, "side": "home", "slot": "D1", "players": ["Max Muster"]})),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -577,9 +537,7 @@ mod tests {
             &app,
             "PUT",
             "/format",
-            Some(
-                &json!({"revision": revision, "format": {"kind": "race", "target": 4}}).to_string(),
-            ),
+            Some(json!({"revision": revision, "format": {"kind": "race", "target": 4}})),
         )
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -635,36 +593,23 @@ mod tests {
         let trackers = Trackers::default();
         let app = router(
             MatchServices {
-                store: store.clone(),
-                mtfv: Arc::new(MtfvClient::with_base_url("http://127.0.0.1:9").unwrap()),
-                settings: Default::default(),
                 trackers: trackers.clone(),
+                ..match_services(store.clone())
             },
             rx,
         );
         load(&store).await;
-        let send = |ip: [u8; 4], method: &str, uri: &str, body: Option<Value>| {
-            let req = Request::builder()
-                .method(method)
-                .uri(uri)
-                .header("content-type", "application/json")
-                .extension(ConnectInfo(SocketAddr::from((ip, 40000))))
-                .body(body.map(|b| Body::from(b.to_string())).unwrap_or_default())
-                .unwrap();
-            let app = app.clone();
-            async move {
-                let res = app.oneshot(req).await.unwrap();
-                let status = res.status();
-                let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
-                (
-                    status,
-                    serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
-                )
-            }
+        // Requests from the phone's address.
+        let from_phone = async |ip: [u8; 4], method: &str, uri: &str, body: Option<Value>| {
+            let mut request = json_request(method, uri, body);
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from((ip, 40000))));
+            send(&app, request).await
         };
         // The phone at end B thinks it counts away.
         let report = json!({ "id": "b", "ip": "10.0.0.7", "table_end": "B", "side": "away" });
-        send([10, 0, 0, 7], "POST", "/trackers", Some(report)).await;
+        from_phone([10, 0, 0, 7], "POST", "/trackers", Some(report)).await;
         let phone = [10, 0, 0, 7];
         let goals = || {
             let sb = store.scoreboard().unwrap();
@@ -673,26 +618,26 @@ mod tests {
         let revision = || store.scoreboard().unwrap().revision;
 
         let goal = json!({ "revision": revision(), "type": "goal", "side": "away" });
-        send(phone, "POST", "/intents", Some(goal)).await;
+        from_phone(phone, "POST", "/intents", Some(goal)).await;
         assert_eq!(goals(), (0, 1), "home at end A: as sent");
 
         trackers.set_home_end("B");
-        let (_, board) = send(phone, "GET", "/scoreboard", None).await;
+        let (_, board) = from_phone(phone, "GET", "/scoreboard", None).await;
         assert_eq!(
             (&board["home"]["score"], &board["away"]["score"]),
             (&json!(1), &json!(0))
         );
         // It sets "its" away goals to 3, keeping home as it reads it.
         let correct = json!({ "revision": revision(), "type": "correct", "home": 1, "away": 3 });
-        let (status, board) = send(phone, "POST", "/intents", Some(correct)).await;
+        let (status, board) = from_phone(phone, "POST", "/intents", Some(correct)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(goals(), (3, 1), "went to home, the team at end B");
         assert_eq!(board["away"]["score"], 3, "the phone sees what it sent");
 
-        let (_, board) = send([10, 0, 0, 1], "GET", "/scoreboard", None).await;
+        let (_, board) = from_phone([10, 0, 0, 1], "GET", "/scoreboard", None).await;
         assert_eq!(board["home"]["score"], 3, "anyone else: not mirrored");
         let stale = json!({ "revision": 0, "type": "goal", "side": "away" });
-        let (status, board) = send(phone, "POST", "/intents", Some(stale)).await;
+        let (status, board) = from_phone(phone, "POST", "/intents", Some(stale)).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(board["scoreboard"]["away"]["score"], 3);
     }

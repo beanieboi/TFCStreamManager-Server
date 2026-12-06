@@ -205,8 +205,8 @@ fn match_key(c: &Competition) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::competition::test_support::sample_match;
     use crate::competition::{Event, Side};
-    use crate::services::match_store::tests::sample_match;
     use crate::test_support::TempDir;
     use chrono::TimeZone;
 

@@ -165,8 +165,8 @@ pub fn overlay_key(scoreboard: &crate::competition::Scoreboard) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::competition::test_support::sample_match;
     use crate::competition::{CompetitionKind, Event, Side};
-    use crate::services::match_store::tests::sample_match;
 
     #[tokio::test]
     async fn the_view_follows_the_match_on_the_table() {

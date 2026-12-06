@@ -298,24 +298,9 @@ fn persist(path: &PathBuf, table_match: &Option<TableMatch>) -> std::io::Result<
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use crate::competition::{Competition, Format, Labels, parse_modus, test_support::team};
-
-    pub(crate) fn sample_match() -> TableMatch {
-        TableMatch::new(
-            Labels {
-                tournament: "Test".into(),
-                ..Default::default()
-            },
-            team("h", &[("1", "A")]),
-            team("a", &[("2", "B")]),
-            Format::mtfv_race(),
-            parse_modus("D1D1,D2D2").unwrap(),
-            Competition::Manual,
-        )
-        .unwrap()
-    }
+    use crate::competition::test_support::sample_match;
 
     #[tokio::test]
     async fn apply_without_a_match() {

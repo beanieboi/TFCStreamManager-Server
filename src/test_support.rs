@@ -80,3 +80,54 @@ impl SseReader {
         }
     }
 }
+
+/// A JSON request; `body` is sent as is.
+pub fn json_request(
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> axum::http::Request<axum::body::Body> {
+    axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(body.map(|b| b.to_string().into()).unwrap_or_default())
+        .unwrap()
+}
+
+/// Sends `request` and returns the status with the body as JSON (`null`
+/// when it is none).
+pub async fn send(
+    app: &axum::Router,
+    request: axum::http::Request<axum::body::Body>,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    use tower::ServiceExt;
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+/// [`send`] of a [`json_request`].
+pub async fn call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    send(app, json_request(method, uri, body)).await
+}
+
+/// The match services on `store`, with an MTFV client that reaches nothing.
+pub fn match_services(store: crate::services::MatchStore) -> crate::services::MatchServices {
+    crate::services::MatchServices {
+        store,
+        mtfv: std::sync::Arc::new(
+            crate::mtfv::MtfvClient::with_base_url("http://127.0.0.1:9").unwrap(),
+        ),
+        settings: Default::default(),
+        trackers: Default::default(),
+    }
+}

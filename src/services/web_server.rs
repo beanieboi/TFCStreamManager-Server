@@ -358,9 +358,10 @@ fn apply_score_update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mtfv::MtfvClient;
+    use crate::competition::MatchFormat;
+    use crate::competition::test_support::frei;
     use crate::services::MatchStore;
-    use crate::test_support::SseReader;
+    use crate::test_support::{SseReader, match_services};
     use axum::body::to_bytes;
     use axum::http::Request;
     use tower::ServiceExt;
@@ -369,12 +370,7 @@ mod tests {
         // Never stopped. A dropped sender would end the SSE streams at once.
         let (tx, shutdown) = tokio::sync::watch::channel(false);
         std::mem::forget(tx);
-        let services = MatchServices {
-            store: overlay.store().clone(),
-            mtfv: Arc::new(MtfvClient::with_base_url("http://127.0.0.1:9").unwrap()),
-            settings: Default::default(),
-            trackers: Default::default(),
-        };
+        let services = match_services(overlay.store().clone());
         let state = Arc::new(AppState {
             overlay,
             overlays: crate::services::overlays::tests::test_library(),
@@ -386,17 +382,6 @@ mod tests {
 
     fn overlay_manager() -> OverlayFeed {
         OverlayFeed::new(MatchStore::in_memory(), "/nonexistent".into())
-    }
-
-    fn frei_match() -> TableMatch {
-        TableMatch::single_game(
-            Competition::Manual,
-            Labels::default(),
-            Team::named("A"),
-            Team::named("B"),
-            false,
-            crate::competition::MatchFormat::default(),
-        )
     }
 
     async fn get_page(app: Router, uri: &str) -> (StatusCode, String) {
@@ -441,16 +426,12 @@ mod tests {
             Some("Turnier Einzel")
         );
         // A Frei race on the table: its competition and kind decide.
-        let race = TableMatch::single_game(
-            Competition::Manual,
-            Labels::default(),
-            Team::named("A"),
-            Team::named("B"),
-            false,
-            crate::competition::MatchFormat::Race {
+        let race = frei(
+            MatchFormat::Race {
                 target: 10,
                 segment: 0,
             },
+            false,
         );
         overlay.store().replace(Some(race)).await;
         assert_eq!(name(get_page(app, "/").await.1), Some("MTFV Race 42"));
@@ -498,7 +479,10 @@ mod tests {
             events.next().await.unwrap(),
             ("overlay".into(), "null".into())
         );
-        overlay.store().replace(Some(frei_match())).await;
+        overlay
+            .store()
+            .replace(Some(frei(MatchFormat::default(), false)))
+            .await;
         let (name, data) = events.next().await.unwrap();
         assert_eq!(name, "overlay");
         let view: serde_json::Value = serde_json::from_str(&data).unwrap();
@@ -582,7 +566,7 @@ mod tests {
         let overlay = overlay_manager();
         overlay
             .store()
-            .replace(Some(crate::services::match_store::tests::sample_match()))
+            .replace(Some(crate::competition::test_support::sample_match()))
             .await;
         let app = test_app(overlay.clone(), Settings::default());
         post_scores(app, r#"{"teamAScore":2,"teamBScore":0}"#).await;

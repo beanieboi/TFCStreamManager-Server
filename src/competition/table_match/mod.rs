@@ -15,7 +15,7 @@ use super::{Format, MatchFormat, Side, Slot, UnitSpec};
 mod progress;
 mod scoreboard;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 
 #[cfg(test)]
 pub use scoreboard::UnitView;
