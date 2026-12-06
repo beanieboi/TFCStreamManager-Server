@@ -325,7 +325,25 @@ impl TableMatch {
         if units.is_empty() {
             return Err(CommandError::NoUnits);
         }
-        Ok(Self {
+        Ok(Self::with_units(
+            labels,
+            home,
+            away,
+            format,
+            units,
+            competition,
+        ))
+    }
+
+    fn with_units(
+        labels: Labels,
+        home: Team,
+        away: Team,
+        format: Format,
+        units: Vec<UnitSpec>,
+        competition: Competition,
+    ) -> Self {
+        Self {
             labels,
             home,
             away,
@@ -336,7 +354,7 @@ impl TableMatch {
             sets_to_win: None,
             events: Vec::new(),
             revision: 0,
-        })
+        }
     }
 
     /// A Kickertool or Frei match: one game, singles or doubles.
@@ -353,22 +371,12 @@ impl TableMatch {
         } else {
             Slot::doubles(1)
         };
-        Self {
-            labels,
-            home,
-            away,
-            format: format.format(),
-            units: vec![UnitSpec {
-                home: slot,
-                away: slot,
-                flag: None,
-            }],
-            lineups: Lineups::default(),
-            competition,
-            sets_to_win: None,
-            events: Vec::new(),
-            revision: 0,
-        }
+        let unit = UnitSpec {
+            home: slot,
+            away: slot,
+            flag: None,
+        };
+        Self::with_units(labels, home, away, format.format(), vec![unit], competition)
     }
 
     /// The operator's format, for a Kickertool or Frei match.
