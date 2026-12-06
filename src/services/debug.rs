@@ -200,9 +200,8 @@ mod tests {
             .await
             .unwrap();
         let overlay = OverlayFeed::new(store, "/nonexistent".into());
-        let dir = std::env::temp_dir().join(format!("tfc-debug-test-{}", std::process::id()));
+        let dir = crate::test_support::TempDir::new("debug");
         let feedback = dir.join("feedback.jsonl");
-        let _ = std::fs::remove_file(&feedback);
         let app = api(DebugState {
             overlay,
             trackers: Trackers::default(),
@@ -234,6 +233,5 @@ mod tests {
 
         let (status, _) = call(&app, "POST", "/debug/feedback", Some(json!([1, 2]))).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

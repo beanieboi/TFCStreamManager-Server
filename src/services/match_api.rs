@@ -334,9 +334,9 @@ async fn clear_match(State(state): State<Arc<ApiState>>) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::SseReader;
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
-    use futures_util::StreamExt;
     use tower::ServiceExt;
 
     use crate::competition::{
@@ -605,27 +605,26 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.headers()["content-type"], "text/event-stream");
-        let mut body = res.into_body().into_data_stream();
+        let mut events = SseReader::new(res.into_body());
+        let mut scoreboard = async || {
+            let (name, data) = events.next().await.unwrap();
+            assert_eq!(name, "scoreboard");
+            serde_json::from_str::<serde_json::Value>(&data).unwrap()
+        };
 
-        let first = String::from_utf8(body.next().await.unwrap().unwrap().to_vec()).unwrap();
-        assert!(
-            first.starts_with("event: scoreboard\ndata: {\"revision\":0"),
-            "{first}"
-        );
-
+        assert_eq!(scoreboard().await["revision"], 0);
         store
             .apply(Event::Goal { side: Side::Away }, 0)
             .await
             .unwrap();
-        let second = String::from_utf8(body.next().await.unwrap().unwrap().to_vec()).unwrap();
-        assert!(second.contains("\"revision\":1"), "{second}");
-
+        let second = scoreboard().await;
+        assert_eq!(second["revision"], 1);
+        assert_eq!(second["away"]["score"], 1);
         store.replace(None).await;
-        let third = String::from_utf8(body.next().await.unwrap().unwrap().to_vec()).unwrap();
-        assert_eq!(third, "event: scoreboard\ndata: null\n\n");
+        assert!(scoreboard().await.is_null());
 
         shutdown.send(true).unwrap();
-        assert!(body.next().await.is_none());
+        assert!(events.next().await.is_none(), "the stream ends");
     }
 
     #[tokio::test]

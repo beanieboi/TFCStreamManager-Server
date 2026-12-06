@@ -360,9 +360,9 @@ mod tests {
     use super::*;
     use crate::mtfv::MtfvClient;
     use crate::services::MatchStore;
+    use crate::test_support::SseReader;
     use axum::body::to_bytes;
     use axum::http::Request;
-    use futures_util::StreamExt;
     use tower::ServiceExt;
 
     fn test_app(overlay: OverlayFeed, settings: Settings) -> Router {
@@ -482,33 +482,6 @@ mod tests {
     }
 
     /// Reads SSE frames until `count` events of the given names arrived.
-    async fn read_events(body: Body, count: usize) -> Vec<(String, String)> {
-        let mut stream = body.into_data_stream();
-        let mut text = String::new();
-        let mut events = Vec::new();
-        while events.len() < count {
-            let chunk = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
-                .await
-                .expect("event in time")
-                .unwrap()
-                .unwrap();
-            text.push_str(std::str::from_utf8(&chunk).unwrap());
-            while let Some(end) = text.find("\n\n") {
-                let frame: String = text.drain(..end + 2).collect();
-                let field = |name: &str| {
-                    frame
-                        .lines()
-                        .find_map(|l| l.strip_prefix(name))
-                        .map(str::to_owned)
-                };
-                if let (Some(event), Some(data)) = (field("event: "), field("data: ")) {
-                    events.push((event, data));
-                }
-            }
-        }
-        events
-    }
-
     #[tokio::test]
     async fn overlay_stream_pushes_views_and_reloads() {
         let overlay = overlay_manager();
@@ -519,17 +492,23 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
 
-        let pushes = tokio::spawn(read_events(response.into_body(), 3));
-        tokio::task::yield_now().await;
+        // Each change only after the event before it, so the order is fixed.
+        let mut events = SseReader::new(response.into_body());
+        assert_eq!(
+            events.next().await.unwrap(),
+            ("overlay".into(), "null".into())
+        );
         overlay.store().replace(Some(frei_match())).await;
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let (name, data) = events.next().await.unwrap();
+        assert_eq!(name, "overlay");
+        let view: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(view["source"], "manual");
+        assert_eq!(view["fields"]["teamA"], "A");
         overlay.set_selected_template(Some("mtfv_race_42".into()));
-
-        let events = pushes.await.unwrap();
-        assert_eq!(events[0], ("overlay".into(), "null".into()));
-        assert_eq!(events[1].0, "overlay");
-        assert!(events[1].1.contains(r#""source":"manual""#));
-        assert_eq!(events[2], ("reload".into(), "mtfv_race_42".into()));
+        assert_eq!(
+            events.next().await.unwrap(),
+            ("reload".into(), "mtfv_race_42".into())
+        );
     }
 
     async fn post_scores(app: Router, json: &str) -> StatusCode {

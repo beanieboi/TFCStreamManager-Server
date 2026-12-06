@@ -207,13 +207,8 @@ mod tests {
     use super::*;
     use crate::competition::{Event, Side};
     use crate::services::match_store::tests::sample_match;
+    use crate::test_support::TempDir;
     use chrono::TimeZone;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("tfc-match-log-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
-    }
 
     fn lines(path: &Path) -> Vec<Value> {
         std::fs::read_to_string(path)
@@ -231,7 +226,8 @@ mod tests {
 
     #[test]
     fn logs_calls_and_changes_only() {
-        let dir = temp_dir("changes");
+        let tmp = TempDir::new("match-log-changes");
+        let dir = tmp.join("log");
         let log = MatchLog::new(dir.clone());
         let t = at_noon(&log);
 
@@ -253,12 +249,12 @@ mod tests {
         );
         assert_eq!(got[1]["goals"], json!([0, 1]));
         assert_eq!(got[2]["goals"], json!([0, 1]), "cleared: the last state");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn every_line_is_complete() {
-        let dir = temp_dir("complete");
+        let tmp = TempDir::new("match-log-complete");
+        let dir = tmp.join("log");
         let log = MatchLog::new(dir.clone());
         at_noon(&log);
 
@@ -280,12 +276,12 @@ mod tests {
         assert_eq!(got[1]["home"], table_match.home.name);
         assert_eq!(got[1]["tournament"], "Test");
         assert_eq!(got[1]["game"], json!([1, 2]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn names_entered_later_are_logged_as_setup() {
-        let dir = temp_dir("setup");
+        let tmp = TempDir::new("match-log-setup");
+        let dir = tmp.join("log");
         let log = MatchLog::new(dir.clone());
         at_noon(&log);
 
@@ -300,12 +296,12 @@ mod tests {
         let events: Vec<_> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
         assert_eq!(events, ["called", "setup"]);
         assert_eq!(got[1]["home"], "Blau");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn changes_before_a_call_are_not_logged() {
-        let dir = temp_dir("uncalled");
+        let tmp = TempDir::new("match-log-uncalled");
+        let dir = tmp.join("log");
         let log = MatchLog::new(dir.clone());
         let table_match = sample_match();
         log.changed(&table_match, &table_match.scoreboard());
@@ -315,7 +311,8 @@ mod tests {
     #[tokio::test]
     async fn the_store_logs_calls_goals_and_restarts() {
         use crate::services::MatchStore;
-        let dir = temp_dir("store");
+        let tmp = TempDir::new("match-log-store");
+        let dir = tmp.join("log");
         std::fs::create_dir_all(&dir).unwrap();
         let state = dir.join("table_match.json");
         let log_dir = dir.join("log");
@@ -345,7 +342,6 @@ mod tests {
         assert_eq!(events, ["called", "score", "restored", "score"]);
         assert_eq!(got[2]["goals"], json!([1, 0]));
         assert_eq!(got[3]["goals"], json!([2, 0]));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

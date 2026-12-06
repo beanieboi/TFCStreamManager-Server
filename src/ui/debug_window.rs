@@ -458,7 +458,8 @@ mod tests {
 
     #[test]
     fn tail_reads_every_entry_written_in_pieces() {
-        let path = std::env::temp_dir().join(format!("tfc-tail-{}.log", std::process::id()));
+        let dir = crate::test_support::TempDir::new("tail");
+        let path = dir.join("app.log");
         let mut file = File::create(&path).unwrap();
         let store = gio::ListStore::new::<BoxedAnyObject>();
         let tail = Tail::new(path.clone());
@@ -487,6 +488,5 @@ mod tests {
                 "DEBUG mDNS announce: x.local.:lo0 (svc)"
             ]
         );
-        std::fs::remove_file(path).unwrap();
     }
 }

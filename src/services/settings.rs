@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn overlays_move_once() {
-        let root = crate::services::overlays::tests::temp_dir("move");
+        let root = crate::test_support::TempDir::new("move");
         let (old, new) = (root.join("old"), root.join("docs/TFC/Overlays"));
         assert!(!move_dir(&old, &new).unwrap(), "nothing to move");
         fs::create_dir_all(old.join("sub")).unwrap();

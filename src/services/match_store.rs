@@ -365,8 +365,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn persists_and_restores() {
-        let dir = std::env::temp_dir().join(format!("tfc-store-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::TempDir::new("store");
         let path = dir.join("table_match.json");
 
         let store = MatchStore::open(path.clone(), None);
@@ -384,6 +383,5 @@ pub(crate) mod tests {
         restored.replace(None).await;
         assert!(!path.exists());
         assert!(MatchStore::open(path, None).scoreboard().is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

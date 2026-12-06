@@ -2,6 +2,8 @@ mod competition;
 mod models;
 mod mtfv;
 mod services;
+#[cfg(test)]
+mod test_support;
 mod ui;
 
 use gtk4::Application;

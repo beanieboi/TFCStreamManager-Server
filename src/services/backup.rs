@@ -552,7 +552,7 @@ pub fn restart_requested() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::overlays::tests::temp_dir;
+    use crate::test_support::TempDir;
 
     fn write(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn a_backup_has_the_app_overlays_obs_and_its_files() {
-        let root = temp_dir("backup");
+        let root = TempDir::new("backup");
         let loc = computer(&root, "home/tfc");
         fill(&loc);
         let report = create(&loc, &root.join("backups"), "").unwrap();
@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn a_restore_moves_to_another_computer() {
-        let root = temp_dir("restore");
+        let root = TempDir::new("restore");
         let old = computer(&root, "home/old");
         fill(&old);
         let report = create(&old, &root.join("backups"), "").unwrap();
@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn obs_is_left_alone_while_it_runs() {
-        let root = temp_dir("restore-obs");
+        let root = TempDir::new("restore-obs");
         let loc = computer(&root, "home/tfc");
         fill(&loc);
         let report = create(&loc, &root.join("backups"), "").unwrap();
@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn a_restore_needs_a_backup() {
-        let root = temp_dir("not-a-backup");
+        let root = TempDir::new("not-a-backup");
         let archive = root.join("other.tar.gz");
         let mut tar = tar::Builder::new(GzEncoder::new(
             File::create(&archive).unwrap(),

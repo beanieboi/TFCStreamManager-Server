@@ -285,7 +285,9 @@ fn attribute(tag: &str, attr: &str) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::test_support::TempDir;
+    use std::path::Path;
+    use std::sync::OnceLock;
 
     fn template(id: &str, head: &str) -> Template {
         Template::new(
@@ -294,40 +296,49 @@ pub(crate) mod tests {
         )
     }
 
-    pub(crate) fn temp_dir(name: &str) -> PathBuf {
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "tfc-overlays-{name}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// The fixture templates, read only: one folder for every test run, so
+    /// tests that only read need no folder of their own. Tests that change
+    /// files use [`library_in`] with a [`TempDir`].
+    pub(crate) fn test_library() -> OverlayLibrary {
+        static FIXTURE: OnceLock<PathBuf> = OnceLock::new();
+        let dir = FIXTURE.get_or_init(|| {
+            let dir = std::env::temp_dir().join("tfc-test-overlay-fixture");
+            std::fs::create_dir_all(&dir).unwrap();
+            write_fixture(&dir);
+            dir
+        });
+        OverlayLibrary::new(dir.clone())
     }
 
-    /// A folder with two templates, as a test fixture: one for Kickertool
-    /// and Frei in sets, one for MTFV and Frei races.
-    pub(crate) fn test_library() -> OverlayLibrary {
-        let library = OverlayLibrary::new(temp_dir("fixture"));
-        let dir = library.dir();
-        std::fs::write(
-            dir.join("player_overlay.html"),
+    /// The fixture templates in `dir`.
+    fn library_in(dir: &TempDir) -> OverlayLibrary {
+        write_fixture(dir);
+        OverlayLibrary::new(dir.path_buf())
+    }
+
+    /// Two templates: one for Kickertool and Frei in sets, one for MTFV and
+    /// Frei races. Written whole and renamed into place, so a test reading
+    /// the shared folder never sees half a file.
+    fn write_fixture(dir: &Path) {
+        let write = |name: &str, html: &str| {
+            let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+            std::fs::write(&tmp, html).unwrap();
+            std::fs::rename(tmp, dir.join(name)).unwrap();
+        };
+        write(
+            "player_overlay.html",
             r#"<html><head><meta name="tfc:name" content="Turnier Einzel">
 <meta name="tfc:sources" content="kickertool manual">
 <meta name="tfc:format" content="sets"></head>
 <body><div>{{teamA}} {{scoreA}}</div></body></html>"#,
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("mtfv_race_42.html"),
+        );
+        write(
+            "mtfv_race_42.html",
             r#"<html><head><meta name="tfc:name" content="MTFV Race 42">
 <meta name="tfc:sources" content="mtfv manual">
 <meta name="tfc:format" content="race"></head>
 <body><div>{{teamA}} {{segmentNumber}}</div></body></html>"#,
-        )
-        .unwrap();
-        library
+        );
     }
 
     #[test]
@@ -370,15 +381,18 @@ pub(crate) mod tests {
 
     #[test]
     fn clones_share_the_folder() {
-        let library = test_library();
+        let dir = TempDir::new("overlays");
+        let library = library_in(&dir);
+        let other = TempDir::new("other");
         let clone = library.clone();
-        clone.set_dir(temp_dir("other"));
+        clone.set_dir(other.path_buf());
         assert!(library.templates().is_empty());
     }
 
     #[test]
     fn nothing_is_built_in() {
-        let library = OverlayLibrary::new(temp_dir("empty"));
+        let dir = TempDir::new("empty");
+        let library = OverlayLibrary::new(dir.path_buf());
         assert!(library.templates().is_empty());
         assert!(library.get("player_overlay").is_none());
     }
@@ -397,7 +411,8 @@ pub(crate) mod tests {
 
     #[test]
     fn edits_are_read_on_every_call() {
-        let library = test_library();
+        let dir = TempDir::new("edits");
+        let library = library_in(&dir);
         std::fs::write(
             library.dir().join("player_overlay.html"),
             "<head></head>edited",
@@ -419,9 +434,10 @@ pub(crate) mod tests {
 
     #[test]
     fn fingerprint_follows_file_changes() {
+        let tmp = TempDir::new("fingerprint");
         let library = OverlayLibrary {
             script_dir: None,
-            ..OverlayLibrary::new(temp_dir("fingerprint"))
+            ..OverlayLibrary::new(tmp.path_buf())
         };
         let dir = library.dir();
         let empty = library.fingerprint();
@@ -439,10 +455,10 @@ pub(crate) mod tests {
 
     #[test]
     fn script_from_the_source_tree_or_compiled_in() {
-        let dir = temp_dir("script");
+        let dir = TempDir::new("script");
         std::fs::write(dir.join("overlay.js"), "// edited").unwrap();
         let from_source = OverlayLibrary {
-            script_dir: Some(dir),
+            script_dir: Some(dir.path_buf()),
             ..OverlayLibrary::new(PathBuf::from("/nonexistent"))
         };
         assert_eq!(from_source.script(), "// edited");
