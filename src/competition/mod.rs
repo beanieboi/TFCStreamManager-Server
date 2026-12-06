@@ -15,7 +15,8 @@ pub use modus::{
 #[cfg(test)]
 pub use table_match::UnitView;
 pub use table_match::{
-    CommandError, Competition, Event, Labels, Player, Scoreboard, SideView, TableMatch, Team,
+    CommandError, Competition, CompetitionKind, Event, Labels, Player, Scoreboard, SideView,
+    TableMatch, Team,
 };
 
 #[cfg(test)]

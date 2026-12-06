@@ -100,7 +100,7 @@ impl OverlayFeed {
 
     /// The competition of the match on the table, if there is one.
     #[cfg(test)]
-    pub fn competition(&self) -> Option<&'static str> {
+    pub fn competition(&self) -> Option<crate::competition::CompetitionKind> {
         self.inner.store.scoreboard().map(|s| s.competition)
     }
 
@@ -151,24 +151,24 @@ impl OverlayFeed {
 /// (`kickertool:singles`), as its format follows the template; for Frei the
 /// kind chosen (`manual:singles`, `manual:doubles`, `manual:race`).
 pub fn overlay_key(scoreboard: &crate::competition::Scoreboard) -> String {
-    use crate::competition::Format;
+    use crate::competition::{CompetitionKind, Format};
     let players = if scoreboard.unit.singles {
         "singles"
     } else {
         "doubles"
     };
     match (scoreboard.competition, scoreboard.format) {
-        ("mtfv", Format::Race { .. }) => "mtfv:race".to_owned(),
-        ("mtfv", _) => "mtfv:sets".to_owned(),
-        ("manual", Format::Race { .. }) => "manual:race".to_owned(),
-        (competition, _) => format!("{competition}:{players}"),
+        (CompetitionKind::Mtfv, Format::Race { .. }) => "mtfv:race".to_owned(),
+        (CompetitionKind::Mtfv, _) => "mtfv:sets".to_owned(),
+        (CompetitionKind::Manual, Format::Race { .. }) => "manual:race".to_owned(),
+        (competition, _) => format!("{}:{players}", competition.key()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::competition::{Event, Side};
+    use crate::competition::{CompetitionKind, Event, Side};
     use crate::services::match_store::tests::sample_day;
 
     #[tokio::test]
@@ -181,7 +181,7 @@ mod tests {
 
         store.replace(Some(sample_day())).await;
         rx.wait_for(|v| v.is_some()).await.unwrap();
-        assert_eq!(feed.competition(), Some("manual"));
+        assert_eq!(feed.competition(), Some(CompetitionKind::Manual));
 
         store
             .apply(Event::Goal { side: Side::Home }, 0)

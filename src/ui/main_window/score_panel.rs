@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use super::{CounterRows, MainWindow, ServerContext};
 use crate::competition::{
-    CommandError, Competition, Event, Format, Outcome, Scoreboard, Side, TableMatch,
+    CommandError, Competition, CompetitionKind, Event, Format, Outcome, Scoreboard, Side,
+    TableMatch,
 };
 
 impl MainWindow {
@@ -195,11 +196,7 @@ impl MainWindow {
             return;
         };
 
-        let competition = match sb.competition {
-            "kickertool" => "Kickertool",
-            "mtfv" => "MTFV",
-            _ => "Frei",
-        };
+        let competition = sb.competition.label();
         let labels = [
             sb.title.as_str(),
             sb.labels.discipline.as_str(),
@@ -286,7 +283,8 @@ impl MainWindow {
         panel.home_team.set_text(&name(&sb.home.team, "Heim"));
         panel.away_team.set_text(&name(&sb.away.team, "Gast"));
         // A Frei Einzel or Doppel has no teams: its players are the sides.
-        let teams = !(sb.competition == "manual" && !matches!(sb.format, Format::Race { .. }));
+        let teams = !(sb.competition == CompetitionKind::Manual
+            && !matches!(sb.format, Format::Race { .. }));
         panel.home_team.set_visible(teams);
         panel.away_team.set_visible(teams);
         let placeholder = if sb.unit.singles {
@@ -320,7 +318,11 @@ impl MainWindow {
         // its players; within a game, typing is left alone.
         let game = format!(
             "{}|{}|{}|{}|{}",
-            sb.competition, sb.title, sb.home.team, sb.away.team, sb.unit.index
+            sb.competition.key(),
+            sb.title,
+            sb.home.team,
+            sb.away.team,
+            sb.unit.index
         );
         let new_game = *panel.shown_game.borrow() != game;
         if new_game {

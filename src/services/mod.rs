@@ -12,6 +12,7 @@ mod table_monitor;
 pub(crate) mod trackers;
 mod web_server;
 
+pub use crate::competition::CompetitionKind;
 pub use api::{ApiError, KickertoolApiService};
 pub use match_api::MatchServices;
 pub use match_log::MatchLog;
@@ -21,7 +22,7 @@ pub use overlays::{
     OverlayLibrary, Template as OverlayTemplate, TemplateFormat, select as select_overlay,
 };
 pub use service_discovery::{ServerState, ServiceDiscovery};
-pub use settings::{CompetitionKind, FreiKind, Settings, SettingsService};
+pub use settings::{FreiKind, Settings, SettingsService};
 pub use table_monitor::{TableMonitor, is_kickertool_tournament};
 pub use trackers::{TrackerStatus, Trackers};
 pub use web_server::WebServer;

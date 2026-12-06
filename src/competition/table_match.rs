@@ -154,13 +154,43 @@ pub enum Competition {
     },
 }
 
-impl Competition {
+/// What is played (ADR 0012): chosen in the main window, and the kind of
+/// the match on the table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompetitionKind {
+    Kickertool,
+    Mtfv,
+    /// "Frei" in the UI.
+    Manual,
+}
+
+impl CompetitionKind {
     /// The name overlay templates list in `tfc:sources` (ADR 0010).
-    pub fn key(&self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
-            Competition::Manual => "manual",
-            Competition::Kickertool { .. } => "kickertool",
-            Competition::Mtfv { .. } => "mtfv",
+            CompetitionKind::Kickertool => "kickertool",
+            CompetitionKind::Mtfv => "mtfv",
+            CompetitionKind::Manual => "manual",
+        }
+    }
+
+    /// As shown in the app.
+    pub fn label(self) -> &'static str {
+        match self {
+            CompetitionKind::Kickertool => "Kickertool",
+            CompetitionKind::Mtfv => "MTFV",
+            CompetitionKind::Manual => "Frei",
+        }
+    }
+}
+
+impl Competition {
+    pub fn kind(&self) -> CompetitionKind {
+        match self {
+            Competition::Manual => CompetitionKind::Manual,
+            Competition::Kickertool { .. } => CompetitionKind::Kickertool,
+            Competition::Mtfv { .. } => CompetitionKind::Mtfv,
         }
     }
 
@@ -783,7 +813,7 @@ impl TableMatch {
         Scoreboard {
             sets_to_win: self.sets_to_win,
             revision: self.revision,
-            competition: self.competition.key(),
+            competition: self.competition.kind(),
             title: self.labels.title(),
             labels: self.labels.clone(),
             format: self.format,
@@ -829,8 +859,7 @@ impl TableMatch {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Scoreboard {
     pub revision: u64,
-    /// `kickertool`, `mtfv` or `manual`.
-    pub competition: &'static str,
+    pub competition: CompetitionKind,
     /// Tournament and round, joined.
     pub title: String,
     pub labels: Labels,

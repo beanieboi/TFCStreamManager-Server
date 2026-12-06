@@ -603,7 +603,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         let sb = overlay.store().scoreboard().unwrap();
-        assert_eq!(sb.competition, "manual");
+        assert_eq!(sb.competition, crate::competition::CompetitionKind::Manual);
         assert_eq!(
             (sb.home.team.as_str(), sb.away.team.as_str()),
             ("Halle", "Jena")
@@ -631,7 +631,7 @@ mod tests {
         let app = test_app(overlay.clone(), Settings::default());
         post_scores(app, r#"{"teamAScore":2,"teamBScore":0}"#).await;
         let sb = overlay.store().scoreboard().unwrap();
-        assert_eq!(sb.competition, "manual");
+        assert_eq!(sb.competition, crate::competition::CompetitionKind::Manual);
         assert_eq!((sb.home.score, sb.away.score), (2, 0));
     }
 }

@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 
 use super::{MainWindow, ServerContext};
-use crate::competition::MatchFormat;
+use crate::competition::{CompetitionKind, MatchFormat};
 use crate::services::{TemplateFormat, select_overlay};
 
 impl MainWindow {
@@ -45,7 +45,7 @@ impl MainWindow {
             .match_services
             .store
             .scoreboard()
-            .filter(|s| s.competition == "kickertool")
+            .filter(|s| s.competition == CompetitionKind::Kickertool)
             .and_then(|s| s.match_format)
         else {
             return;

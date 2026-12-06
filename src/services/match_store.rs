@@ -157,7 +157,7 @@ impl MatchStore {
         match &day {
             Some(m) => tracing::info!(
                 "On the table: {} {} – {} ({})",
-                m.competition.key(),
+                m.competition.kind().key(),
                 m.home.name,
                 m.away.name,
                 m.labels.title()

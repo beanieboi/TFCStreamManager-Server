@@ -194,7 +194,7 @@ impl MainWindow {
             _ if sb.unit.singles => FreiKind::Singles,
             _ => FreiKind::Doubles,
         };
-        (sb.competition == "manual").then_some(kind)
+        (sb.competition == CompetitionKind::Manual).then_some(kind)
     }
 
     /// "Neustart" puts a new Frei match on the table. "Auf den Tisch" does
@@ -412,7 +412,8 @@ impl MainWindow {
                 });
                 Self::refresh_race_controls(&ctx);
                 let race_on_table = ctx.match_services.store.scoreboard().is_some_and(|s| {
-                    matches!(s.format, Format::Race { .. }) && s.competition != "kickertool"
+                    matches!(s.format, Format::Race { .. })
+                        && s.competition != CompetitionKind::Kickertool
                 });
                 if race_on_table {
                     Self::run_command(&ctx, |m, revision| m.set_race(target, segment, revision));

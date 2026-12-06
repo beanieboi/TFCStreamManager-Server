@@ -6,17 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::OverlayLibrary;
-use crate::competition::{SlotKind, kinds_from_letters};
-
-/// What is played (ADR 0012), as chosen in the main window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CompetitionKind {
-    Kickertool,
-    Mtfv,
-    /// "Frei" in the UI.
-    Manual,
-}
+use crate::competition::{CompetitionKind, SlotKind, kinds_from_letters};
 
 /// What a Frei match is: it decides fields, format and overlay template.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,17 +28,6 @@ impl FreiKind {
             FreiKind::Singles => "manual:singles",
             FreiKind::Doubles => "manual:doubles",
             FreiKind::Race => "manual:race",
-        }
-    }
-}
-
-impl CompetitionKind {
-    /// The name overlay templates list in `tfc:sources` (ADR 0010).
-    pub fn key(self) -> &'static str {
-        match self {
-            CompetitionKind::Kickertool => "kickertool",
-            CompetitionKind::Mtfv => "mtfv",
-            CompetitionKind::Manual => "manual",
         }
     }
 }

@@ -91,7 +91,7 @@ impl OverlayView {
             Format::Race { .. } => "race",
             Format::Sets { .. } | Format::ManualSets => "sets",
         };
-        let mut view = Self::new(scoreboard.competition, Some(format));
+        let mut view = Self::new(scoreboard.competition.key(), Some(format));
         let labels = &scoreboard.labels;
         view.set("tournamentName", &labels.tournament);
         view.set("roundName", &labels.round);
@@ -243,7 +243,7 @@ mod tests {
         Scoreboard {
             sets_to_win: None,
             revision: 3,
-            competition: "mtfv",
+            competition: crate::competition::CompetitionKind::Mtfv,
             title: "Landesliga".into(),
             labels: Labels {
                 tournament: "Landesliga".into(),
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn labels_map_to_placeholders_and_single_games_have_no_slot() {
         let mut scoreboard = race_scoreboard(None);
-        scoreboard.competition = "kickertool";
+        scoreboard.competition = crate::competition::CompetitionKind::Kickertool;
         scoreboard.unit.games = 1;
         scoreboard.labels = Labels {
             tournament: "Cup".into(),
