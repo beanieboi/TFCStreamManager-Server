@@ -15,7 +15,8 @@ fn full_report() -> serde_json::Value {
         "ip": "192.168.1.48",
         "debug_url": "http://192.168.1.48:8081/",
         "uptime_s": 1234,
-        "battery": { "level": 87, "charging": true, "temperature_c": 31.5 },
+        "battery": { "level": 87, "charging": true, "temperature_c": 31.5,
+                     "plugged": true, "camera_off_until": 15 },
         "wifi_rssi": -69,
         "table_end": "A",
         "side": "home",
@@ -38,6 +39,8 @@ async fn full_report_is_listed_with_last_seen() {
     assert_eq!(body.as_array().unwrap().len(), 1);
     assert_eq!(phone["id"], "3f9a1c2b4d5e6f70");
     assert_eq!(phone["battery"]["level"], 87);
+    assert_eq!(phone["battery"]["plugged"], true);
+    assert_eq!(phone["battery"]["camera_off_until"], 15);
     assert_eq!(phone["reading"]["timeouts"], 1);
     assert_eq!(phone["camera"]["rotation"], 180);
     assert_eq!(phone["debug_url"], "http://192.168.1.48:8081/");

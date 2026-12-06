@@ -41,6 +41,12 @@ pub struct Battery {
     pub level: Option<u8>,
     pub charging: Option<bool>,
     pub temperature_c: Option<f64>,
+    /// On external power. False: on battery, the camera goes off after a
+    /// minute and the phone shuts down below 70 %.
+    pub plugged: Option<bool>,
+    /// Set while the battery is too low to track: the level at which the
+    /// camera comes back on. The phone charges first and reads nothing.
+    pub camera_off_until: Option<u8>,
 }
 
 /// The counters as the camera reads them.

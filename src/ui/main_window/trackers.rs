@@ -186,7 +186,9 @@ impl TrackerRow {
 
         self.battery
             .set_text(&battery_text(report.battery.as_ref()));
-        if battery_low(report.battery.as_ref()) {
+        self.battery
+            .set_tooltip_text(battery_hint(report.battery.as_ref()).as_deref());
+        if battery_warning(report.battery.as_ref()) {
             self.battery.add_css_class("warning");
         } else {
             self.battery.remove_css_class("warning");
@@ -229,21 +231,62 @@ fn place_text(table_end: Option<&str>, side: Option<&str>) -> String {
         .join(" · ")
 }
 
+/// "12 %, lädt · Kamera aus bis 15 %": level, power and whether the phone
+/// tracks at all. On power at its charge limit (75-80 %) a phone doesn't
+/// charge, so neither "lädt" nor "auf Akku".
 fn battery_text(battery: Option<&Battery>) -> String {
     let Some(battery) = battery else {
         return "–".into();
     };
-    match (battery.level, battery.charging) {
-        (Some(level), Some(true)) => format!("{level} %, lädt"),
-        (Some(level), _) => format!("{level} %"),
-        (None, Some(true)) => "lädt".into(),
-        (None, _) => "–".into(),
+    let level = battery.level.map(|level| format!("{level} %"));
+    let power = if battery.charging == Some(true) {
+        Some("lädt")
+    } else if battery.plugged == Some(false) {
+        Some("auf Akku")
+    } else {
+        None
+    };
+    let mut text = [level.as_deref(), power]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if let Some(until) = battery.camera_off_until {
+        if !text.is_empty() {
+            text.push_str(" · ");
+        }
+        text.push_str(&format!("Kamera aus bis {until} %"));
     }
+    if text.is_empty() { "–".into() } else { text }
 }
 
-/// A phone that is about to switch off; one on the charger is fine.
-fn battery_low(battery: Option<&Battery>) -> bool {
-    battery.is_some_and(|b| b.level.is_some_and(|l| l < 20) && b.charging != Some(true))
+/// What the operator should expect from a phone in this state, for the
+/// tooltip. The 70 % is the tracker boot image's shutdown limit (tracker
+/// repo, docs/remote-management.md).
+fn battery_hint(battery: Option<&Battery>) -> Option<String> {
+    let battery = battery?;
+    if let Some(until) = battery.camera_off_until {
+        return Some(format!(
+            "Akku fast leer: das Telefon lädt erst bis {until} %, dann startet die Kamera wieder. \
+             Bis dahin liest es keine Zählerstände."
+        ));
+    }
+    (battery.plugged == Some(false)).then(|| {
+        "Ohne Strom: nach einer Minute geht die Kamera aus, unter 70 % schaltet sich das Telefon ab. \
+         Sobald wieder Strom da ist, startet es von selbst."
+            .to_owned()
+    })
+}
+
+/// The phone doesn't track, or soon won't: camera held off to charge, or
+/// running on battery. Apps that don't send `plugged` yet: low and not
+/// charging.
+fn battery_warning(battery: Option<&Battery>) -> bool {
+    battery.is_some_and(|b| {
+        b.camera_off_until.is_some()
+            || b.plugged == Some(false)
+            || (b.plugged.is_none() && b.level.is_some_and(|l| l < 20) && b.charging != Some(true))
+    })
 }
 
 fn reading_text(reading: Option<&Reading>) -> String {
@@ -303,10 +346,11 @@ mod tests {
 
     #[test]
     fn battery_warns_when_low_and_not_charging() {
+        // An app that sends neither `plugged` nor `camera_off_until`.
         let battery = |level, charging| Battery {
             level,
             charging,
-            temperature_c: None,
+            ..Default::default()
         };
         assert_eq!(
             battery_text(Some(&battery(Some(87), Some(true)))),
@@ -314,11 +358,44 @@ mod tests {
         );
         assert_eq!(battery_text(Some(&battery(Some(19), None))), "19 %");
         assert_eq!(battery_text(None), "–");
-        assert!(battery_low(Some(&battery(Some(19), Some(false)))));
-        assert!(battery_low(Some(&battery(Some(19), None))));
-        assert!(!battery_low(Some(&battery(Some(19), Some(true)))));
-        assert!(!battery_low(Some(&battery(Some(20), None))));
-        assert!(!battery_low(Some(&battery(None, None))));
+        assert!(battery_warning(Some(&battery(Some(19), Some(false)))));
+        assert!(battery_warning(Some(&battery(Some(19), None))));
+        assert!(!battery_warning(Some(&battery(Some(19), Some(true)))));
+        assert!(!battery_warning(Some(&battery(Some(20), None))));
+        assert!(!battery_warning(Some(&battery(None, None))));
+        assert_eq!(battery_hint(Some(&battery(Some(19), None))), None);
+    }
+
+    #[test]
+    fn battery_shows_the_camera_gate_and_power() {
+        let battery = |level, charging, plugged, camera_off_until| Battery {
+            level,
+            charging,
+            plugged,
+            camera_off_until,
+            ..Default::default()
+        };
+        // Charging after running flat: no readings until 15 %.
+        let held = battery(Some(8), Some(true), Some(true), Some(15));
+        assert_eq!(battery_text(Some(&held)), "8 %, lädt · Kamera aus bis 15 %");
+        assert!(battery_warning(Some(&held)));
+        assert!(battery_hint(Some(&held)).unwrap().contains("bis 15 %"));
+        // Power cut.
+        let cut = battery(Some(76), Some(false), Some(false), None);
+        assert_eq!(battery_text(Some(&cut)), "76 %, auf Akku");
+        assert!(battery_warning(Some(&cut)));
+        assert!(battery_hint(Some(&cut)).unwrap().contains("70 %"));
+        // On power at the charge limit: fine, whatever the level.
+        let full = battery(Some(78), Some(false), Some(true), None);
+        assert_eq!(battery_text(Some(&full)), "78 %");
+        assert!(!battery_warning(Some(&full)));
+        assert_eq!(battery_hint(Some(&full)), None);
+        assert!(!battery_warning(Some(&battery(
+            Some(12),
+            Some(true),
+            Some(true),
+            None
+        ))));
     }
 
     #[test]

@@ -18,6 +18,16 @@ cargo build --release
 # The binary will be at target/release/tfc_stream_manager
 ```
 
+### Dependencies (Nix, also on macOS)
+
+`flake.nix` has a shell with Rust, `just`, pkg-config, GTK4 and dbus; nothing else to install:
+
+```bash
+nix develop -c just test    # or: nix develop, then just lint / just test / just run
+```
+
+On macOS the tests and clippy run; the app itself is for Linux.
+
 ### Dependencies (Debian/Ubuntu)
 
 ```bash
