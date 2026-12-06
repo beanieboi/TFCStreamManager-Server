@@ -1,0 +1,34 @@
+# Built from this checkout, not from a download: run makepkg in packaging/
+# (`just package`, or CI on a tag). The version comes from Cargo.toml.
+pkgname=tfc-stream-manager
+pkgver=$(sed -n 's/^version = "\(.*\)"$/\1/p' ../Cargo.toml | head -n1)
+pkgrel=1
+pkgdesc='Streaming overlays and live scores for table football (TFC Leipzig)'
+arch=(x86_64)
+url='https://github.com/beanieboi/TFCStreamManager-Server'
+license=(MIT)
+depends=(gtk4 glib2 cairo pango graphene gdk-pixbuf2 dbus gcc-libs glibc)
+makedepends=(cargo pkgconf)
+options=(!lto !debug)
+
+_app_id=com.benfritsch.TFCStreamManager
+
+build() {
+  cd "$startdir/.."
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo build --release --locked
+}
+
+check() {
+  cd "$startdir/.."
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo test --release --locked
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 "$srcdir/target/release/tfc_stream_manager" "$pkgdir/usr/bin/tfc_stream_manager"
+  install -Dm644 "packaging/$_app_id.desktop" "$pkgdir/usr/share/applications/$_app_id.desktop"
+  install -Dm644 "packaging/$_app_id.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/$_app_id.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

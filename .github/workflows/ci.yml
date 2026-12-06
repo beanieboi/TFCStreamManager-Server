@@ -12,13 +12,16 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libssl-dev pkg-config libdbus-1-dev
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev pkg-config libdbus-1-dev desktop-file-utils
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Validate the desktop file
+        run: desktop-file-validate packaging/*.desktop
 
       - name: Check formatting
         run: cargo fmt --all -- --check

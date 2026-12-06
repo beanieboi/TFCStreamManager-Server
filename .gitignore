@@ -1,2 +1,5 @@
 /target
 /.env
+/packaging/*.pkg.tar.*
+/packaging/src/
+/packaging/pkg/

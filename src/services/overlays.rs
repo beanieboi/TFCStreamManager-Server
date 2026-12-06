@@ -18,8 +18,13 @@ const SCRIPT: &str = include_str!("../../assets/overlay.js");
 const SCRIPT_FILE: &str = "overlay.js";
 
 /// `linux/assets/` in the source tree, when the app runs from it, so the
-/// script can be edited without a rebuild.
+/// script can be edited without a rebuild. Debug builds only: a release
+/// build always serves the script it was built with, even when its source
+/// tree is still around (e.g. after `makepkg` on the streaming computer).
 fn source_dir() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
     let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"));
     dir.is_dir().then_some(dir)
 }

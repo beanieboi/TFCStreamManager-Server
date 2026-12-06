@@ -126,6 +126,18 @@ impl Poll {
         if last_match.as_deref() == Some(match_id.as_str()) {
             return Ok(());
         }
+        // Already on the table: after a restart of the app, or when the
+        // table is selected again. Replacing it would reset its score.
+        if self
+            .store
+            .current()
+            .await
+            .is_some_and(|m| is_kickertool_match(&m.competition, &tournament.id, &match_id))
+        {
+            tracing::info!("Match {match_id} is already on the table, keeping its score");
+            *last_match = Some(match_id);
+            return Ok(());
+        }
 
         let match_data: Match = self
             .api
@@ -176,6 +188,15 @@ pub fn is_kickertool_table(competition: &Competition, tournament: &str, table: &
     )
 }
 
+/// Whether a match is this Kickertool match.
+fn is_kickertool_match(competition: &Competition, tournament: &str, id: &str) -> bool {
+    matches!(
+        competition,
+        Competition::Kickertool { tournament_id, match_id, .. }
+            if tournament_id == tournament && match_id == id
+    )
+}
+
 /// Whether a match came from this Kickertool tournament.
 pub fn is_kickertool_tournament(competition: &Competition, tournament: &str) -> bool {
     matches!(
@@ -201,5 +222,9 @@ mod tests {
         assert!(is_kickertool_tournament(&c, "t1"));
         assert!(!is_kickertool_tournament(&c, "t2"));
         assert!(!is_kickertool_tournament(&Competition::Manual, "t1"));
+        assert!(is_kickertool_match(&c, "t1", "m1"));
+        assert!(!is_kickertool_match(&c, "t1", "m2"));
+        assert!(!is_kickertool_match(&c, "t2", "m1"));
+        assert!(!is_kickertool_match(&Competition::Manual, "t1", "m1"));
     }
 }

@@ -1,38 +1,95 @@
 name: Build
 
+# A tag vX.Y.Z builds the pacman package, attaches it to the release vX.Y.Z
+# and adds it to the pacman repo (the release "repo"). Run by hand, it only
+# builds the package and keeps it as a workflow artifact.
+
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: pacman-repo
+  cancel-in-progress: false
+
+env:
+  REPO_NAME: tfc
+  REPO_TAG: repo
+
 jobs:
-  build:
+  package:
     runs-on: ubuntu-latest
+    container: archlinux:base-devel
     steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed git rust gtk4 dbus pkgconf github-cli
+
       - uses: actions/checkout@v7
 
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libssl-dev pkg-config libdbus-1-dev
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build release binary
-        run: cargo build --release
-
-      - name: Package binary
+      - name: Check the tag against Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
-          mkdir -p dist
-          cp target/release/tfc_stream_manager dist/
-          cd dist && tar czf ../tfc_stream_manager-linux-x86_64.tar.gz *
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
 
-      - name: Create release
-        uses: softprops/action-gh-release@v3
+      - name: Build the package
+        run: |
+          useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          cd packaging
+          sudo -u builder makepkg --noconfirm
+          ls -l *.pkg.tar.zst
+
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ github.ref_name }}
-          name: TFC Stream Manager ${{ github.ref_name }}
-          body: "Release ${{ github.ref_name }}"
-          files: tfc_stream_manager-linux-x86_64.tar.gz
+          name: pacman-package
+          path: packaging/*.pkg.tar.zst
+
+      - name: Attach the package to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pkg=$(ls packaging/*.pkg.tar.zst)
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" \
+            --title "TFC Stream Manager $GITHUB_REF_NAME" --generate-notes --verify-tag "$pkg"
+
+      - name: Add the package to the pacman repo
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          pkg=$(ls packaging/*.pkg.tar.zst)
+          gh release view "$REPO_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$REPO_TAG" -R "$GITHUB_REPOSITORY" --latest=false \
+              --title "pacman repo" \
+              --notes "pacman repository, see README (Installation). Updated by every release."
+          mkdir repo
+          cp "$pkg" repo/
+          # The repo holds the current package only; older ones stay on their releases.
+          old=$(gh release view "$REPO_TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
+          gh release download "$REPO_TAG" -R "$GITHUB_REPOSITORY" -D repo \
+            -p "$REPO_NAME.db.tar.gz" -p "$REPO_NAME.files.tar.gz" || true
+          repo-add repo/$REPO_NAME.db.tar.gz repo/$(basename "$pkg")
+          # pacman asks for tfc.db and tfc.files; release assets cannot be symlinks.
+          rm -f repo/$REPO_NAME.db repo/$REPO_NAME.files
+          cp repo/$REPO_NAME.db.tar.gz repo/$REPO_NAME.db
+          cp repo/$REPO_NAME.files.tar.gz repo/$REPO_NAME.files
+          gh release upload "$REPO_TAG" -R "$GITHUB_REPOSITORY" --clobber \
+            repo/$(basename "$pkg") \
+            repo/$REPO_NAME.db repo/$REPO_NAME.db.tar.gz \
+            repo/$REPO_NAME.files repo/$REPO_NAME.files.tar.gz
+          for asset in $old; do
+            case "$asset" in
+              *.pkg.tar.zst) [ "$asset" = "$(basename "$pkg")" ] ||
+                gh release delete-asset "$REPO_TAG" "$asset" -R "$GITHUB_REPOSITORY" -y ;;
+            esac
+          done

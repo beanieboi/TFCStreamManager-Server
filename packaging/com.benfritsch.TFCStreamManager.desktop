@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=TFC StreamManager
+GenericName=Stream-Overlays
+Comment=Spielstände und Overlays für den Stream
+Exec=tfc_stream_manager
+Icon=com.benfritsch.TFCStreamManager
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=OBS;Overlay;Kicker;Tischfußball;Stream;
+StartupNotify=true
+StartupWMClass=com.benfritsch.TFCStreamManager
