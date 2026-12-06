@@ -77,7 +77,7 @@ impl MatchStore {
             }
         };
         if let (Some(log), Some(day)) = (&log, &day) {
-            log.restored(day);
+            log.restored(day, &day.scoreboard());
         }
         Self::build(day, Some(path), log)
     }
@@ -166,11 +166,11 @@ impl MatchStore {
         }
         let mut guard = self.inner.day.lock().await;
         *guard = day;
-        self.commit(&guard);
+        let scoreboard = self.commit(&guard);
         if let Some(log) = &self.inner.log {
-            match guard.as_ref() {
-                Some(m) => log.called(m),
-                None => log.cleared(),
+            match (guard.as_ref(), &scoreboard) {
+                (Some(m), Some(sb)) => log.called(m, sb),
+                _ => log.cleared(),
             }
         }
         let action = match guard.as_ref() {
@@ -179,11 +179,7 @@ impl MatchStore {
             }),
             None => serde_json::json!("table cleared"),
         };
-        self.record(
-            action,
-            None,
-            guard.as_ref().map(TableMatch::scoreboard).as_ref(),
-        );
+        self.record(action, None, scoreboard.as_ref());
     }
 
     pub async fn apply(
@@ -250,15 +246,14 @@ impl MatchStore {
             self.record(serde_json::Value::Null, Some(e.to_string()), Some(&sb));
             return Err(e.into());
         }
-        let scoreboard = day.scoreboard();
         let action = match &day.events()[logged.min(day.events().len())..] {
             [] if day.revision() == revision => None,
             [] => Some(serde_json::json!("lineup, setup or format")),
             events => Some(serde_json::to_value(events).unwrap_or_default()),
         };
-        self.commit(&guard);
-        if let (Some(log), Some(day)) = (&self.inner.log, guard.as_ref()) {
-            log.changed(day);
+        let scoreboard = self.commit(&guard).expect("a match is on the table");
+        if let Some(log) = &self.inner.log {
+            log.changed(&scoreboard);
         }
         if let Some(action) = action {
             self.record(action, None, Some(&scoreboard));
@@ -266,9 +261,9 @@ impl MatchStore {
         Ok(scoreboard)
     }
 
-    /// Persists and publishes. Called with the lock held, so writes and
-    /// notifications happen in mutation order.
-    fn commit(&self, day: &Option<TableMatch>) {
+    /// Persists and publishes; returns the scoreboard published. Called with
+    /// the lock held, so writes and notifications happen in mutation order.
+    fn commit(&self, day: &Option<TableMatch>) -> Option<Scoreboard> {
         if let Some(path) = &self.inner.path
             && let Err(e) = persist(path, day)
         {
@@ -278,9 +273,9 @@ impl MatchStore {
                 e
             );
         }
-        self.inner
-            .tx
-            .send_replace(day.as_ref().map(TableMatch::scoreboard));
+        let scoreboard = day.as_ref().map(TableMatch::scoreboard);
+        self.inner.tx.send_replace(scoreboard.clone());
+        scoreboard
     }
 }
 

@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use chrono::{DateTime, Local, SecondsFormat};
 use serde_json::{Value, json};
 
-use crate::competition::{Competition, TableMatch};
+use crate::competition::{Competition, Scoreboard, TableMatch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Counters {
@@ -29,8 +29,7 @@ struct Counters {
 }
 
 impl Counters {
-    fn of(day: &TableMatch) -> Self {
-        let sb = day.scoreboard();
+    fn of(sb: &Scoreboard) -> Self {
         let sets = |s: &crate::competition::SideView| s.game_sets.unwrap_or(s.match_points);
         Self {
             goals: (sb.home.score, sb.away.score),
@@ -58,12 +57,13 @@ impl MatchLog {
         }
     }
 
-    pub fn called(&self, day: &TableMatch) {
-        self.start("called", day);
+    /// `sb` is the scoreboard of `day`, which the caller has at hand.
+    pub fn called(&self, day: &TableMatch, sb: &Scoreboard) {
+        self.start("called", day, sb);
     }
 
-    pub fn restored(&self, day: &TableMatch) {
-        self.start("restored", day);
+    pub fn restored(&self, day: &TableMatch, sb: &Scoreboard) {
+        self.start("restored", day, sb);
     }
 
     pub fn cleared(&self) {
@@ -72,8 +72,8 @@ impl MatchLog {
     }
 
     /// Logs the score and the outcome, if either changed.
-    pub fn changed(&self, day: &TableMatch) {
-        let now = Counters::of(day);
+    pub fn changed(&self, sb: &Scoreboard) {
+        let now = Counters::of(sb);
         let before = self.lock().replace(now);
         let Some(before) = before else {
             return;
@@ -90,8 +90,8 @@ impl MatchLog {
         }
     }
 
-    fn start(&self, event: &str, day: &TableMatch) {
-        let counters = Counters::of(day);
+    fn start(&self, event: &str, day: &TableMatch, sb: &Scoreboard) {
+        let counters = Counters::of(sb);
         *self.lock() = Some(counters);
         let l = &day.labels;
         self.write(json!({
@@ -199,10 +199,10 @@ mod tests {
         *log.now.lock().unwrap() = Some(t);
 
         let mut day = sample_day();
-        log.called(&day);
-        log.changed(&day); // nothing changed
+        log.called(&day, &day.scoreboard());
+        log.changed(&day.scoreboard()); // nothing changed
         day.apply(Event::Goal { side: Side::Away }, 0).unwrap();
-        log.changed(&day);
+        log.changed(&day.scoreboard());
         log.cleared();
 
         let got = lines(&dir.join("matches-2026-12-06.jsonl"));
@@ -222,7 +222,7 @@ mod tests {
     fn changes_before_a_call_are_not_logged() {
         let dir = temp_dir("uncalled");
         let log = MatchLog::new(dir.clone());
-        log.changed(&sample_day());
+        log.changed(&sample_day().scoreboard());
         assert!(!dir.exists());
     }
 
