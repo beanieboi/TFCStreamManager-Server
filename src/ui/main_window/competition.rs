@@ -6,6 +6,7 @@ use gtk4::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::score_view::{frei_kind, games_text, segments_text};
 use super::{
     CompetitionButtons, KickertoolControls, MainWindow, MtfvControls, RaceControls, ServerContext,
 };
@@ -188,13 +189,7 @@ impl MainWindow {
     /// The kind of the Frei match on the table; `None` for another
     /// competition.
     fn frei_kind_on_table(context: &ServerContext) -> Option<FreiKind> {
-        let sb = context.match_services.store.scoreboard()?;
-        let kind = match sb.format {
-            Format::Race { .. } => FreiKind::Race,
-            _ if sb.unit.singles => FreiKind::Singles,
-            _ => FreiKind::Doubles,
-        };
-        (sb.competition == CompetitionKind::Manual).then_some(kind)
+        frei_kind(&context.match_services.store.scoreboard()?)
     }
 
     /// "Neustart" puts a new Frei match on the table. "Auf den Tisch" does
@@ -464,27 +459,6 @@ impl MainWindow {
             race.games.append(&button);
         }
     }
-}
-
-/// "→ 7 Segmente" for a race of 42 in sixes.
-fn segments_text(target: u16, segment: u16) -> String {
-    if segment == 0 {
-        String::new()
-    } else {
-        format!("→ {} Segmente", target.div_ceil(segment))
-    }
-}
-
-/// "5 Spiele à 2 Sätze: D1 E1 D2 E2 D3".
-fn games_text(games: &[(String, usize)]) -> String {
-    let names: Vec<_> = games.iter().map(|(name, _)| name.as_str()).collect();
-    let sets = games.iter().map(|(_, sets)| *sets).max().unwrap_or(1);
-    format!(
-        "{} Spiele à {} Sätze: {}",
-        games.len(),
-        sets,
-        names.join(" ")
-    )
 }
 
 impl ServerContext {

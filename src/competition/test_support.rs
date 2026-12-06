@@ -73,3 +73,25 @@ pub fn play_unit(m: &mut TableMatch, home: u16, away: u16) {
         }
     }
 }
+
+/// A match of the units in `modus`, with rosters, as Frei.
+pub fn with_modus(format: Format, modus: &str) -> TableMatch {
+    TableMatch::new(
+        Labels {
+            tournament: "Test".into(),
+            ..Default::default()
+        },
+        team("h", &[("1", "A"), ("2", "B")]),
+        team("a", &[("3", "C"), ("4", "D")]),
+        format,
+        parse_modus(modus).unwrap(),
+        Competition::Manual,
+    )
+    .unwrap()
+}
+
+/// `side` wins the current set, entered by hand.
+pub fn won(m: &mut TableMatch, side: Side) {
+    let rev = m.revision();
+    m.apply(Event::SetWon { side }, rev).unwrap();
+}

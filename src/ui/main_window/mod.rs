@@ -3,6 +3,7 @@ mod competition;
 mod overlay;
 mod panels;
 mod score_panel;
+mod score_view;
 mod trackers;
 mod wiring;
 

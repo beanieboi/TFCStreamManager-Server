@@ -1,21 +1,6 @@
 use super::*;
-use crate::competition::test_support::{LANDESLIGA, frei, goal, play_unit, team};
-use crate::competition::{Outcome, parse_modus};
-
-fn with_modus(format: Format, modus: &str) -> TableMatch {
-    TableMatch::new(
-        Labels {
-            tournament: "Test".into(),
-            ..Default::default()
-        },
-        team("h", &[("1", "A"), ("2", "B")]),
-        team("a", &[("3", "C"), ("4", "D")]),
-        format,
-        parse_modus(modus).unwrap(),
-        Competition::Manual,
-    )
-    .unwrap()
-}
+use crate::competition::Outcome;
+use crate::competition::test_support::{LANDESLIGA, frei, goal, play_unit, with_modus, won};
 
 #[test]
 fn race_from_adr_example() {
@@ -105,11 +90,6 @@ fn stale_revision_is_rejected() {
         Err(CommandError::Conflict { current: 1, got: 0 })
     );
     assert_eq!(m.progress().scores[0], (1, 0));
-}
-
-fn won(m: &mut TableMatch, side: Side) {
-    let rev = m.revision();
-    m.apply(Event::SetWon { side }, rev).unwrap();
 }
 
 fn next_game(m: &mut TableMatch) {

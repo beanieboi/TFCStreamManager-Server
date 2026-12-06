@@ -5,11 +5,9 @@
 use gtk4::prelude::*;
 use std::rc::Rc;
 
+use super::score_view::ScoreView;
 use super::{CounterRows, MainWindow, ServerContext};
-use crate::competition::{
-    CommandError, Competition, CompetitionKind, Event, Format, Outcome, Scoreboard, Side,
-    TableMatch,
-};
+use crate::competition::{CommandError, Competition, Event, Format, Scoreboard, Side, TableMatch};
 
 impl MainWindow {
     /// Runs a command on the match on the table and shows a refusal.
@@ -196,134 +194,27 @@ impl MainWindow {
             return;
         };
 
-        let competition = sb.competition.label();
-        let labels = [
-            sb.title.as_str(),
-            sb.labels.discipline.as_str(),
-            sb.labels.group.as_str(),
-            sb.labels.table.as_str(),
-        ]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-        // A race shows its segment; an MTFV Begegnung in sets its game.
-        let (format, game) = match sb.format {
-            Format::Race { target, .. } => (
-                Some(format!("Race to {target}")),
-                sb.segment.map(|(number, count)| {
-                    let segment = format!("Segment {number}/{count}");
-                    if sb.unit.games > 1 {
-                        format!("{segment} · {}", context.translations().game(sb.home.slot))
-                    } else {
-                        segment
-                    }
-                }),
-            ),
-            Format::Sets { .. } => (
-                Some(format!(
-                    "{} (Spiel {}/{}) · Satz {}/{}",
-                    context.translations().game(sb.home.slot),
-                    sb.unit.game,
-                    sb.unit.games,
-                    sb.unit.set_in_game.unwrap_or(1),
-                    sb.unit.sets_in_game.unwrap_or(1)
-                )),
-                Some(if sb.unit.game_over {
-                    format!(
-                        "Spiel beendet · Sätze gesamt {}:{}",
-                        sb.home.match_points, sb.away.match_points
-                    )
-                } else {
-                    format!(
-                        "Sätze gesamt {}:{}",
-                        sb.home.match_points, sb.away.match_points
-                    )
-                }),
-            ),
-            Format::ManualSets => (None, None),
-        };
-        let outcome = match sb.outcome {
-            Some(Outcome::Home) => Some(format!("Beendet, Sieg {}", sb.home.team)),
-            Some(Outcome::Away) => Some(format!("Beendet, Sieg {}", sb.away.team)),
-            Some(Outcome::Draw) => Some("Beendet, unentschieden".to_owned()),
-            None => None,
-        };
-        let details = [format, game, outcome]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let side = |side: &crate::competition::SideView, fallback: &str| {
-            let players = side
-                .players
-                .iter()
-                .map(|p| p.display_name())
-                .collect::<Vec<_>>()
-                .join(" / ");
-            match (side.team.is_empty(), players.is_empty()) {
-                (false, false) if side.team != players => format!("{} ({players})", side.team),
-                (false, _) => side.team.clone(),
-                (true, false) => players,
-                (true, true) => fallback.to_owned(),
-            }
-        };
-        let sides = format!("{} – {}", side(&sb.home, "Heim"), side(&sb.away, "Gast"));
+        let view = ScoreView::of(sb, &context.translations());
+        panel.title.set_text(&view.title);
+        panel.home_team.set_text(&view.home_team);
+        panel.away_team.set_text(&view.away_team);
+        panel.home_team.set_visible(view.teams_visible);
+        panel.away_team.set_visible(view.teams_visible);
         panel
-            .title
-            .set_text(&format!("{competition}: {labels}\n{sides}\n{details}"));
-
-        let name = |team: &str, fallback: &str| {
-            if team.is_empty() {
-                fallback.to_owned()
-            } else {
-                team.to_owned()
-            }
-        };
-        panel.home_team.set_text(&name(&sb.home.team, "Heim"));
-        panel.away_team.set_text(&name(&sb.away.team, "Gast"));
-        // A Frei Einzel or Doppel has no teams: its players are the sides.
-        let teams = !(sb.competition == CompetitionKind::Manual
-            && !matches!(sb.format, Format::Race { .. }));
-        panel.home_team.set_visible(teams);
-        panel.away_team.set_visible(teams);
-        let placeholder = if sb.unit.singles {
-            "Name, Vorname"
-        } else {
-            "Name / Name"
-        };
-        panel.home_players.set_placeholder_text(Some(placeholder));
-        panel.away_players.set_placeholder_text(Some(placeholder));
-
-        // A finished MTFV game waits for "Nächstes Spiel".
-        let running = sb.outcome.is_none() && !sb.unit.game_over;
-        let sets_league = matches!(sb.format, Format::Sets { .. });
-        Self::set_counter(&panel.goals, Some((sb.home.score, sb.away.score)), running);
-        // Sets are entered by hand; a race has none.
-        let sets = sb.home.game_sets.zip(sb.away.game_sets);
-        let has_sets = !matches!(sb.format, Format::Race { .. });
-        Self::set_counter(&panel.sets, sets, running && has_sets);
-        Self::set_counter(
-            &panel.timeouts,
-            Some((sb.home.timeouts, sb.away.timeouts)),
-            running,
-        );
-        panel.next_game_button.set_visible(sets_league);
+            .home_players
+            .set_placeholder_text(Some(view.players_placeholder));
         panel
-            .next_game_button
-            .set_sensitive(sets_league && sb.unit.game_over && sb.unit.game < sb.unit.games);
+            .away_players
+            .set_placeholder_text(Some(view.players_placeholder));
+        Self::set_counter(&panel.goals, Some(view.goals), view.running);
+        Self::set_counter(&panel.sets, view.sets, view.sets_enabled);
+        Self::set_counter(&panel.timeouts, Some(view.timeouts), view.running);
+        panel.next_game_button.set_visible(view.next_game_visible);
+        panel.next_game_button.set_sensitive(view.next_game_enabled);
         panel.players_button.set_sensitive(true);
 
-        // A new game (another match, or the next game of a Begegnung) shows
-        // its players; within a game, typing is left alone.
-        let game = format!(
-            "{}|{}|{}|{}|{}",
-            sb.competition.key(),
-            sb.title,
-            sb.home.team,
-            sb.away.team,
-            sb.unit.index
-        );
+        // A new game shows its players; within a game, typing is left alone.
+        let game = view.game_key;
         let new_game = *panel.shown_game.borrow() != game;
         if new_game {
             *panel.shown_game.borrow_mut() = game;
