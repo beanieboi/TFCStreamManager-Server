@@ -9,13 +9,6 @@ use super::table_monitor::KickertoolSource;
 use crate::models::{Match, PaginatedResponse, Table, Tournament, TournamentDetails};
 
 const BASE_URL: &str = "https://api.tournament.io/v1/public/";
-const VALID_TOURNAMENT_STATES: [&str; 5] = [
-    "planned",
-    "pre-registration",
-    "check-in",
-    "ready",
-    "running",
-];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -114,19 +107,10 @@ impl KickertoolApiService {
         Vec<Tournament>,
         std::collections::HashMap<String, Vec<Table>>,
     )> {
-        let tournaments = self
-            .get_all_paginated::<Tournament>("tournaments", 50)
-            .await?;
-        let filtered_tournaments: Vec<_> = tournaments
-            .iter()
-            .filter(|t| VALID_TOURNAMENT_STATES.contains(&t.state.as_str()))
-            .cloned()
-            .collect();
-        let tournaments = if filtered_tournaments.is_empty() {
-            tournaments
-        } else {
-            filtered_tournaments
-        };
+        let tournaments = running(
+            self.get_all_paginated::<Tournament>("tournaments", 50)
+                .await?,
+        );
 
         let mut all_tables = std::collections::HashMap::new();
         for tournament in &tournaments {
@@ -142,6 +126,15 @@ impl KickertoolApiService {
 
         Ok((tournaments, all_tables))
     }
+}
+
+/// The tournaments being played: only those can have a match on a table.
+/// None running is an empty list, not all of them.
+fn running(tournaments: Vec<Tournament>) -> Vec<Tournament> {
+    tournaments
+        .into_iter()
+        .filter(|t| t.state == "running")
+        .collect()
 }
 
 /// More pages than any list of tournaments has: a server that ignores the
@@ -253,6 +246,22 @@ mod tests {
         let (items, offsets) = read(&[full; MAX_PAGES + 1], 2).await;
         assert!(items.is_err());
         assert_eq!(offsets.len(), MAX_PAGES);
+    }
+
+    #[test]
+    fn only_running_tournaments_are_listed() {
+        let tournament = |id: &str, state: &str| -> Tournament {
+            serde_json::from_value(serde_json::json!({"id": id, "name": id, "state": state}))
+                .unwrap()
+        };
+        let all = vec![
+            tournament("old", "finished"),
+            tournament("now", "running"),
+            tournament("soon", "planned"),
+        ];
+        let ids: Vec<_> = running(all).into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["now"]);
+        assert!(running(vec![tournament("old", "finished")]).is_empty());
     }
 
     #[tokio::test]

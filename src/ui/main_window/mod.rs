@@ -278,6 +278,7 @@ impl MainWindow {
         Self::connect_refresh_tournaments(
             &kickertool,
             &window,
+            context.score.error.clone(),
             Arc::clone(&api_service),
             Rc::clone(&tournaments),
             Rc::clone(&tournament_tables),

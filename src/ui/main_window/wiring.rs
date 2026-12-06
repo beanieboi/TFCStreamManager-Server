@@ -127,9 +127,11 @@ impl MainWindow {
         dialog.present();
     }
 
+    /// Loads the running tournaments; `message` says when there is none.
     pub(super) fn connect_refresh_tournaments(
         kickertool: &KickertoolControls,
         parent: &ApplicationWindow,
+        message: gtk4::Label,
         api_service: Arc<KickertoolApiService>,
         tournaments: Rc<RefCell<Vec<Tournament>>>,
         tournament_tables: Rc<RefCell<HashMap<String, Vec<Table>>>>,
@@ -147,6 +149,7 @@ impl MainWindow {
             let tables = Rc::clone(&tournament_tables_clone);
             let combo = tournament_combo_clone.clone();
             let parent = parent.clone();
+            let message = message.clone();
 
             combo.remove_all();
             tracing::debug!("Loading tournaments...");
@@ -156,13 +159,12 @@ impl MainWindow {
                 async move { api.load_tournaments_with_tables().await },
                 move |result| match result {
                     Ok((all_tournaments, all_tables)) => {
-                        tracing::info!("Loaded {} tournaments", all_tournaments.len());
-                        if all_tournaments.is_empty() {
-                            Self::show_kickertool_access_dialog(
-                                &parent,
-                                "Für diesen API-Schlüssel wurden keine Turniere gefunden. Prüfe, ob der Schlüssel gültig ist und Zugriff auf die Turniere hat.",
-                            );
-                        }
+                        tracing::info!("Loaded {} running tournaments", all_tournaments.len());
+                        message.set_text(if all_tournaments.is_empty() {
+                            "Kein laufendes Turnier in Kickertool"
+                        } else {
+                            ""
+                        });
                         for tournament in &all_tournaments {
                             combo.append(Some(&tournament.id), &tournament.name);
                         }
@@ -170,7 +172,7 @@ impl MainWindow {
                         *tables.borrow_mut() = all_tables;
                     }
                     Err(e) => {
-                        tracing::error!("Failed to load tournaments: {}", e);
+                        tracing::error!("Failed to load tournaments: {e:#}");
                         if let Some(api_error) = e.downcast_ref::<ApiError>() {
                             let message = match api_error {
                                 ApiError::Unauthorized => {
