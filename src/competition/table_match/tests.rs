@@ -493,3 +493,36 @@ fn no_timeouts_after_the_match() {
     m.apply(Event::Finish, rev).unwrap();
     assert_eq!(timeout(&mut m, Side::Home), Err(CommandError::Finished));
 }
+
+/// A phone at the other end sends its events mirrored: each must change
+/// the other side, and nothing else.
+#[test]
+fn a_mirrored_event_changes_the_other_side() {
+    use Side::Home;
+    let counts = |sb: &Scoreboard| {
+        let side = |s: &SideView| (s.score, s.match_points, s.game_sets, s.timeouts);
+        (side(&sb.home), side(&sb.away))
+    };
+    let events = [
+        Event::Goal { side: Home },
+        Event::SetWon { side: Home },
+        Event::Timeout { side: Home },
+        Event::Correct { home: 3, away: 1 },
+        Event::CorrectSets { home: 2, away: 0 },
+        Event::CorrectTimeouts { home: 1, away: 0 },
+    ];
+    for event in events {
+        let after = |event: Event| {
+            let mut m = frei(MatchFormat::Sets {}, false);
+            m.apply(event, 0).unwrap();
+            counts(&m.scoreboard())
+        };
+        let (home, away) = after(event);
+        assert_ne!(home, away, "{event:?} changes one side");
+        assert_eq!(after(event.mirrored()), (away, home), "{event:?}");
+        assert_eq!(event.mirrored().mirrored(), event);
+    }
+    for event in [Event::Undo, Event::Select { unit: 1 }, Event::Finish] {
+        assert_eq!(event.mirrored(), event, "{event:?} has no side");
+    }
+}

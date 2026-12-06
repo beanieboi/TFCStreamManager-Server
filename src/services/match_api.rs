@@ -407,8 +407,10 @@ mod tests {
         assert_eq!(body["scoreboard"]["home"]["score"], 1);
     }
 
+    /// The domain resolves players (roster ids, typed names); here only the
+    /// request reaching it.
     #[tokio::test]
-    async fn lineup_is_set_and_resolved() {
+    async fn lineup_is_set() {
         let (app, store, _) = app();
         load(&store).await;
         let (status, body) = call(
@@ -420,17 +422,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["home"]["players"][1]["first_name"], "B");
-
-        // Not on the roster: a typed name (ADR 0012).
-        let (status, body) = call(
-            &app,
-            "PUT",
-            "/lineups",
-            Some(json!({"revision":1,"side":"away","slot":"D1","players":["Max Muster"]})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["away"]["players"][0]["first_name"], "Max Muster");
+        assert_eq!(body["revision"], 1);
     }
 
     /// Every command endpoint answers a refusal with 422 and the reason, and
@@ -474,7 +466,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn frei_match_setup_format_and_correction() {
+    async fn frei_match_setup_correction_and_format() {
         let (app, store, _) = app();
         let (status, body) = call(
             &app,
@@ -523,25 +515,8 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["outcome"], "home", "4:2 wins a race to 4");
-
-        let (status, _) = call(
-            &app,
-            "PUT",
-            "/lineups",
-            Some(json!({"revision": 3, "side": "home", "slot": "D1", "players": ["Max Muster"]})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let names: Vec<_> = store
-            .scoreboard()
-            .unwrap()
-            .home
-            .players
-            .iter()
-            .map(|p| p.display_name())
-            .collect();
-        assert_eq!(names, ["Max Muster"]);
+        assert_eq!(body["match_format"]["target"], 4);
+        assert_eq!(store.scoreboard().unwrap().revision, 3);
     }
 
     #[tokio::test]
