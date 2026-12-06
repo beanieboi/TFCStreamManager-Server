@@ -400,8 +400,9 @@ mod tests {
         let (status, body) = get_page(app.clone(), "/overlay/mtfv_race_42").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains(r#"content="MTFV Race 42""#));
-        let (status, _) = get_page(app.clone(), "/overlay/mtfv_race_42.html").await;
+        let (status, with_extension) = get_page(app.clone(), "/overlay/mtfv_race_42.html").await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(with_extension, body);
         let (status, _) = get_page(app, "/overlay/missing").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
@@ -447,7 +448,10 @@ mod tests {
         assert!(named.contains(r#"<script src="/overlay.js"></script>"#));
         let (status, script) = get_page(app, "/overlay.js").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(script.contains("/api/overlay"));
+        assert_eq!(
+            script,
+            OverlayLibrary::new(std::path::PathBuf::new()).script()
+        );
     }
 
     #[test]

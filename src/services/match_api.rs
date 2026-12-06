@@ -408,21 +408,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_intent_is_422() {
-        let (app, store, _) = app();
-        load(&store).await;
-        let (status, body) = call(
-            &app,
-            "POST",
-            "/intents",
-            Some(json!({"revision":0,"type":"undo"})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(body["error"], "nothing to undo");
-    }
-
-    #[tokio::test]
     async fn lineup_is_set_and_resolved() {
         let (app, store, _) = app();
         load(&store).await;
@@ -446,15 +431,46 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["away"]["players"][0]["first_name"], "Max Muster");
+    }
 
-        let (status, _) = call(
-            &app,
-            "PUT",
-            "/lineups",
-            Some(json!({"revision":2,"side":"away","slot":"E1","players":["A","B"]})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    /// Every command endpoint answers a refusal with 422 and the reason, and
+    /// changes nothing.
+    #[tokio::test]
+    async fn refused_commands_are_422_with_the_reason() {
+        let (app, store, _) = app();
+        load(&store).await;
+        let cases = [
+            (
+                "POST",
+                "/intents",
+                json!({"revision": 0, "type": "undo"}),
+                "nothing to undo",
+            ),
+            (
+                "POST",
+                "/intents",
+                json!({"revision": 0, "type": "select", "unit": 1}),
+                "units cannot be selected in a race",
+            ),
+            (
+                "PUT",
+                "/lineups",
+                json!({"revision": 0, "side": "away", "slot": "E1", "players": ["A", "B"]}),
+                "slot E1 takes at most 1 players",
+            ),
+            (
+                "PUT",
+                "/format",
+                json!({"revision": 0, "format": {"kind": "race", "target": 4}}),
+                "the format of this match comes from its league",
+            ),
+        ];
+        for (method, uri, body, reason) in cases {
+            let (status, answer) = call(&app, method, uri, Some(body)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{method} {uri}");
+            assert_eq!(answer["error"], reason, "{method} {uri}");
+        }
+        assert_eq!(store.scoreboard().unwrap().revision, 0);
     }
 
     #[tokio::test]
@@ -526,21 +542,6 @@ mod tests {
             .map(|p| p.display_name())
             .collect();
         assert_eq!(names, ["Max Muster"]);
-    }
-
-    #[tokio::test]
-    async fn format_of_an_mtfv_match_is_fixed() {
-        let (app, store, _) = app();
-        load(&store).await;
-        let revision = store.scoreboard().unwrap().revision;
-        let (status, _) = call(
-            &app,
-            "PUT",
-            "/format",
-            Some(json!({"revision": revision, "format": {"kind": "race", "target": 4}})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

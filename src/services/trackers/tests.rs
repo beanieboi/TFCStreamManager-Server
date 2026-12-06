@@ -60,6 +60,10 @@ async fn minimal_report_and_nulls_are_accepted() {
     });
     assert_eq!(post(&app, nulls).await, StatusCode::NO_CONTENT);
     let (_, body) = call(&app, "GET", "/trackers", None).await;
+    // By name: the one without comes first.
+    assert_eq!(body[0]["id"], "b");
+    assert!(body[0]["reading"]["goals"].is_null());
+    assert!(body[0]["counts_for"].is_null(), "no end, no side");
     assert_eq!(body[1]["name"], "Pixel");
     assert!(body[1]["battery"].is_null());
 }
@@ -71,6 +75,12 @@ async fn unknown_fields_are_ignored() {
     report["thermal"] = json!({"state": "light"});
     report["battery"]["voltage_mv"] = json!(4100);
     assert_eq!(post(&app, report).await, StatusCode::NO_CONTENT);
+    let (_, body) = call(&app, "GET", "/trackers", None).await;
+    assert_eq!(
+        body[0]["battery"]["level"], 87,
+        "the known fields still count"
+    );
+    assert!(body[0].get("thermal").is_none());
 }
 
 #[tokio::test]
@@ -236,7 +246,9 @@ async fn switching_the_home_end_takes_the_readings_at_once() {
     let store = MatchStore::in_memory();
     store.replace(Some(sample_match())).await;
     let trackers = Trackers::default();
-    let app = router(trackers.clone(), MatchStore::in_memory());
+    // One report per phone: nothing steady yet, the match stays as it is
+    // until the readings are taken.
+    let app = router(trackers.clone(), store.clone());
     let phone = |id: &str, end: &str, goals: u32, timeouts: u32| {
         json!({ "id": id, "table_end": end, "side": "home",
                 "reading": { "goals": goals, "timeouts": timeouts } })
