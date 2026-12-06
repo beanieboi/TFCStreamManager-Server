@@ -5,7 +5,7 @@ run *args:
     cargo run -- {{args}}
 
 # Run the app (release build)
-release *args:
+run-release *args:
     cargo run --release -- {{args}}
 
 # Run with debug logging
