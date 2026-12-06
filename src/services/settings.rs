@@ -65,10 +65,6 @@ pub struct Settings {
     pub port: u16,
     #[serde(default = "default_refresh_interval")]
     pub refresh_interval: u32,
-    /// Before ADR 0010: one overlay file for everything. Read once to move
-    /// it into the overlays folder, never written.
-    #[serde(default, rename = "overlay_path", skip_serializing)]
-    pub legacy_overlay_path: Option<String>,
     /// The overlay folder; `None` is `overlays/` in the config dir.
     #[serde(default)]
     pub overlay_dir: Option<PathBuf>,
@@ -81,7 +77,7 @@ pub struct Settings {
     #[serde(default)]
     pub mtfv_league: Option<u32>,
     /// Races go to this many goals; it does not change during a day.
-    #[serde(default = "default_race_target", alias = "mtfv_race_target")]
+    #[serde(default = "default_race_target")]
     pub race_target: u16,
     /// Goals per race segment (MTFV: 6, so 42 has 7 segments).
     #[serde(default = "default_race_segment")]
@@ -150,7 +146,6 @@ impl Default for Settings {
         Self {
             port: DEFAULT_PORT,
             refresh_interval: DEFAULT_REFRESH_INTERVAL,
-            legacy_overlay_path: None,
             overlay_dir: None,
             competition: None,
             frei_kind: FreiKind::default(),
@@ -278,27 +273,6 @@ impl SettingsService {
     pub fn use_overlay_dir(&self, settings: &Settings) {
         self.overlays.set_dir(self.overlay_dir(settings));
     }
-
-    /// Moves the overlay configured before ADR 0010 into the overlays folder:
-    /// the `overlay_path` setting, or the `player_overlay.html` that used to
-    /// override the bundled one in the config dir. Returns what to log.
-    pub fn migrate_overlay_path(&self, settings: &mut Settings) -> Option<String> {
-        let legacy_default = self.config_dir.join("player_overlay.html");
-        let (file, move_file) = match settings.legacy_overlay_path.take() {
-            Some(path) => (PathBuf::from(path), false),
-            None if legacy_default.exists() => (legacy_default, true),
-            None => return None,
-        };
-        let message = match self.overlays().adopt(&file, move_file) {
-            Ok(Some(target)) => format!("Overlay {} moved to {}", file.display(), target.display()),
-            Ok(None) => format!("Overlay {} is already available", file.display()),
-            Err(e) => format!("Overlay {} not migrated: {e}", file.display()),
-        };
-        if let Err(e) = self.save(settings) {
-            return Some(format!("{message}; settings not saved: {e}"));
-        }
-        Some(message)
-    }
 }
 
 impl Default for SettingsService {
@@ -316,7 +290,6 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.port, 8080);
         assert_eq!(s.refresh_interval, 30);
-        assert!(s.legacy_overlay_path.is_none());
     }
 
     #[test]
@@ -324,13 +297,11 @@ mod tests {
         let json = r#"{
             "port": 9090,
             "refresh_interval": 15,
-            "overlay_path": "/tmp/overlay.html",
             "show_sets": false
         }"#;
         let s: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(s.port, 9090);
         assert_eq!(s.refresh_interval, 15);
-        assert_eq!(s.legacy_overlay_path, Some("/tmp/overlay.html".into()));
     }
 
     #[test]
@@ -363,7 +334,6 @@ mod tests {
         let s = Settings {
             port: 3000,
             refresh_interval: 5,
-            legacy_overlay_path: Some("/custom.html".into()),
             overlay_dir: Some("/srv/overlays".into()),
             competition: Some(CompetitionKind::Mtfv),
             frei_kind: FreiKind::Race,
@@ -374,14 +344,11 @@ mod tests {
             tracker_home_end: "B".into(),
         };
         let json = serde_json::to_string(&s).unwrap();
-        assert!(!json.contains("overlay_path"));
         let s2: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(s2.tracker_home_end, "B");
         assert_eq!(s2.overlay_dir, s.overlay_dir);
         assert_eq!(s2.competition, s.competition);
         assert_eq!((s2.race_target, s2.race_segment), (30, 5));
-        let old: Settings = serde_json::from_str(r#"{"mtfv_race_target": 36}"#).unwrap();
-        assert_eq!((old.race_target, old.race_segment), (36, 6));
         assert_eq!(s2.port, 3000);
         assert_eq!(s2.refresh_interval, 5);
     }

@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 const EXTENSION: &str = "html";
@@ -202,28 +202,6 @@ impl OverlayLibrary {
                 }
             })
             .collect()
-    }
-
-    /// Copies (or moves) an overlay that was configured by path before
-    /// ADR 0010 into the overlay folder. Returns where it went, or `None`
-    /// when a file of that name already exists.
-    pub fn adopt(&self, file: &Path, move_file: bool) -> std::io::Result<Option<PathBuf>> {
-        let html = std::fs::read_to_string(file)?;
-        let Some(name) = file.file_name() else {
-            return Ok(None);
-        };
-        let dir = self.dir();
-        let target = dir.join(name).with_extension(EXTENSION);
-        if target.exists() {
-            return Ok(None);
-        }
-        std::fs::create_dir_all(&dir)?;
-        if move_file {
-            std::fs::rename(file, &target)?;
-        } else {
-            std::fs::write(&target, html)?;
-        }
-        Ok(Some(target))
     }
 }
 
@@ -561,19 +539,5 @@ pub(crate) mod tests {
         assert_eq!(select(&templates, Some("other")).unwrap().id, "a");
         assert_eq!(select(&templates, None).unwrap().id, "a");
         assert!(select(&[], Some("kickertool")).is_none());
-    }
-
-    #[test]
-    fn adopt_copies_custom_files_once() {
-        let dir = temp_dir("adopt");
-        let library = OverlayLibrary::new(dir.join("overlays"));
-        let custom = dir.join("custom.html");
-        std::fs::write(&custom, "<head></head>custom").unwrap();
-
-        let target = library.adopt(&custom, false).unwrap().unwrap();
-        assert_eq!(target, dir.join("overlays/custom.html"));
-        assert!(custom.exists());
-        assert_eq!(library.adopt(&custom, false).unwrap(), None);
-        assert!(library.get("custom").is_some());
     }
 }

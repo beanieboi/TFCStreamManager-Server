@@ -137,8 +137,6 @@ Every request reads the folder again, so an edited, added or removed file is use
 
 `<meta name="tfc:players" content="singles">` (or `doubles`) says who a template is for. The template follows the match on the table: for Kickertool and Frei by its players per side (Kickertool sends them with each match; Frei has "Einzel"), for MTFV by the league's format. Of the templates that fit (`kickertool:singles`, `kickertool:doubles`, `manual:singles`, `manual:doubles`, `manual:race`, `mtfv:race`, `mtfv:sets`), the first by file name that declares the most of it is on air; without a match, the chosen competition decides. There is no choice by hand: to change what is on air, change the templates.
 
-An `overlay_path` from earlier versions is copied into the overlays folder once and removed from the settings.
-
 #### Writing a template
 
 A template is HTML and CSS, without a script of its own. The server adds `/overlay.js` ([`assets/overlay.js`](assets/overlay.js), part of the app) to every overlay page. It subscribes to `/api/overlay` (SSE: event `overlay` with the view of the match on the table, `null` when there is none) and fills every `{{placeholder}}` in text and attributes, as text. A missing value is empty.
