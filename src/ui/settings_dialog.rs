@@ -88,8 +88,8 @@ impl SettingsDialog {
         refresh_box.append(&refresh_suffix);
         content.append(&refresh_box);
 
-        // All overlay templates come from this folder; the one shown on air
-        // is chosen in the toolbar.
+        // All overlay templates come from this folder; the match on the
+        // table decides which one is on air.
         // The full path on its own line, the buttons below it.
         let overlay_box = GtkBox::new(Orientation::Horizontal, 8);
         let overlay_label = Label::new(Some("Overlay-Ordner:"));

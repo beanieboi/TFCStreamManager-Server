@@ -1,6 +1,6 @@
 mod actions;
 mod competition;
-mod overlay_picker;
+mod overlay;
 mod panels;
 mod score_panel;
 mod trackers;
@@ -19,12 +19,11 @@ use super::DebugLog;
 use crate::models::{Table, Tournament};
 use crate::services::{
     KickertoolApiService, MatchServices, OverlayFeed, OverlayLibrary, ServiceDiscovery, Settings,
-    SettingsService, TableMonitor, WebServer,
+    SettingsService, TableMonitor, TemplateFormat, WebServer,
 };
 
 pub(super) struct HeaderControls {
     status_label: gtk4::Label,
-    overlay_combo: gtk4::ComboBoxText,
     overlay_button: gtk4::Button,
     retry_button: gtk4::Button,
     settings_button: gtk4::Button,
@@ -135,19 +134,6 @@ pub(super) struct ScorePanel {
     shown_players: RefCell<[String; 2]>,
 }
 
-/// The overlay template dropdown (ADR 0010). It shows the selection for the
-/// competition of the match on the table; choosing by hand remembers the
-/// template for that competition.
-pub(super) struct OverlayPicker {
-    combo: gtk4::ComboBoxText,
-    library: OverlayLibrary,
-    /// Set while the list is filled, so that is not taken as a choice.
-    updating: Cell<bool>,
-    /// The format of the selected template, which a Kickertool or Frei match
-    /// follows.
-    format: Cell<Option<crate::services::TemplateFormat>>,
-}
-
 pub(super) struct ServerContext {
     settings_service: Arc<SettingsService>,
     settings: Arc<RwLock<Settings>>,
@@ -159,7 +145,9 @@ pub(super) struct ServerContext {
     status_label: gtk4::Label,
     overlay_button: gtk4::Button,
     retry_button: gtk4::Button,
-    overlay_picker: OverlayPicker,
+    overlays: OverlayLibrary,
+    /// The format of the template on air, which a Kickertool match follows.
+    template_format: Cell<Option<TemplateFormat>>,
     /// Its fields follow the template selected for Frei.
     frei: FreiControls,
     /// The MTFV panel's race settings, kept in step with Frei's.
@@ -241,12 +229,8 @@ impl MainWindow {
             status_label: header.status_label.clone(),
             overlay_button: header.overlay_button.clone(),
             retry_button: header.retry_button.clone(),
-            overlay_picker: OverlayPicker {
-                combo: header.overlay_combo.clone(),
-                library: settings_service.overlays(),
-                updating: Cell::new(false),
-                format: Cell::new(None),
-            },
+            overlays: settings_service.overlays(),
+            template_format: Cell::new(None),
             frei,
             mtfv_race: mtfv.race.clone(),
             score,
@@ -264,7 +248,6 @@ impl MainWindow {
             Rc::clone(&context),
         );
         Self::connect_debug_button(&header.debug_button, &window, Rc::clone(&debug_log));
-        Self::connect_overlay_picker(Rc::clone(&context));
         Self::connect_score_panel(Rc::clone(&context));
         Self::connect_frei_panel(Rc::clone(&context));
         Self::connect_mtfv_panel(&mtfv, Rc::clone(&context));
@@ -299,7 +282,7 @@ impl MainWindow {
         );
         Self::follow_match_on_the_table(Rc::clone(&context));
         Self::follow_trackers(tracker_panel, Rc::clone(&context));
-        Self::show_overlays(&context);
+        Self::follow_overlay(&context);
         Self::restore_competition(&competition_buttons, &context);
 
         window.present();

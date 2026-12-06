@@ -32,12 +32,11 @@ For building from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
    - **MTFV**: choose the league (from the mtfv.de season overview, which switches to the next season on its own), then one of its Begegnungen, and put it on the table ("Auf den Tisch"). A race league shows "Race bis" and "Tore je Segment" (one set of values for the day, shared with Frei) and its games from mtfv.de, one per segment (D1 D2 E1 D3 E2 D4 D5, read only); a set league shows its games, e.g. "5 Spiele à 2 Sätze: D1 E1 D2 E2 D3".
    - **Frei**: choose Einzel, Doppel or Race and enter the labels; a race also has its team names, "Race bis", "Tore je Segment" and one game per segment: click a game to switch between Doppel and Einzel (numbered in order, D1 D2 E1 …; preset as in MTFV, a setting for the day). The format (sets by hand, or a race to "Race bis") and the overlay template follow the kind. The players of Einzel and Doppel are entered below, with the score, and are also the name of their side. "Auf den Tisch" puts these details on the table: a Frei match of the same kind keeps its score, anything else starts a new one at 0:0. "Neustart" always starts at 0:0.
 3. **Score it** below, or from the tablet: "Tore" and "Sätze", each with +1 and −1 per side, and the players of the current game. Sets are always entered by hand, as set rules (overtime in the last set) vary; in a race they are disabled. Kickertool and Frei: "Sätze +1" starts the next set at 0:0. MTFV set leagues: "Sätze +1" ends the set (its goals stay), the game's next set follows, and after the game's sets "Nächstes Spiel" moves on to the next game; "Sätze −1" reopens the set finished last. MTFV races go to "Race bis". "Auszeiten" counts the timeouts per side in the current set (in a race: segment); they start at 0 with every new set. "Seitenwechsel" exchanges the sides on the overlay only (team, players, score, sets and timeouts of A shown as B and the other way round); the server UI and the match stay as they are. Press it again to switch back. "Heim spielt an: Ende A / Ende B" (Tracker panel) says at which table end the home team (Kickertool: the first team) plays; the tracker phone at that end counts home, the other one away, whatever home/away the phones are set to. It is saved and stays until changed.
-4. **Pick the overlay template** in the dropdown next to the competition. Each competition preselects a fitting one; a template chosen by hand is remembered for that competition.
-5. **Add the overlay to OBS** as a Browser Source pointing to `http://localhost:8080`. Always as a URL: a local-file source cannot reach the server.
+4. **Add the overlay to OBS** as a Browser Source pointing to `http://localhost:8080`. Always as a URL: a local-file source cannot reach the server.
 
 ### OBS Browser Source Settings
 
-- **URL:** `http://localhost:8080` (or your configured port) follows the template selected in the app. `http://localhost:8080/overlay/<name>` always shows that one template, e.g. for a separate source per OBS scene. The dropdown's tooltip shows the URL of the selected template.
+- **URL:** `http://localhost:8080` (or your configured port) follows the template selected in the app. `http://localhost:8080/overlay/<name>` always shows that one template, e.g. for a separate source per OBS scene. The tooltip of "Overlay anzeigen" shows the URL of the template on air.
 - **Width:** 1920 (recommended)
 - **Height:** 1080 (recommended)
 - **Custom CSS:** Leave empty or customize as needed
@@ -118,7 +117,6 @@ Settings are stored in `~/.config/TFCStreamManager/`:
 | `race_games` | `DDEDEDD` | Frei races: the game of each segment, `D` (Doppel) or `E` (Einzel); missing segments are Doppel |
 | `mtfv_league` | `null` | The MTFV league last chosen |
 | `overlay_dir` | `null` | The overlay folder; `null` is `overlays/` in the config directory |
-| `overlay_choices` | `{}` | Overlay template chosen by hand, per competition (set from the toolbar) |
 
 ### Overlay Templates
 
@@ -133,11 +131,11 @@ Every request reads the folder again, so an edited, added or removed file is use
 <meta name="tfc:sources" content="kickertool manual">
 ```
 
-`tfc:name` is shown in the dropdown (default: the file name). For MTFV the league's format picks among the templates with that `tfc:format` (choices by hand are remembered for race and sets separately). `tfc:sources` lists the competitions it fits: `kickertool`, `mtfv`, `manual` (Frei). Without it, it fits all.
+`tfc:name` names it in the app (default: the file name). `tfc:sources` lists the competitions it fits: `kickertool`, `mtfv`, `manual` (Frei). Without it, it fits all.
 
-`<meta name="tfc:format" content="race">` (or `sets`) makes a Kickertool or Frei match on air take that format: a race template turns it into a race to the "Race bis" target, and the Sätze input is disabled; a set template turns it back. MTFV formats come from the league.
+`<meta name="tfc:format" content="race">` (or `sets`) says which format a template is for. A Kickertool match takes the format of the template on air: a race template turns it into a race to the "Race bis" target, and the Sätze input is disabled; a set template turns it back. MTFV formats come from the league, Frei formats from the kind.
 
-`<meta name="tfc:players" content="singles">` (or `doubles`) says who a template is for. The template follows the match on the table: for Kickertool and Frei by its players per side (Kickertool sends them with each match; Frei has "Einzel"), for MTFV by the league's format. Only templates that fit are offered in the dropdown, and a choice by hand is remembered per competition and kind (`kickertool:singles`, `kickertool:doubles`, `manual:…`, `mtfv:race`, `mtfv:sets`).
+`<meta name="tfc:players" content="singles">` (or `doubles`) says who a template is for. The template follows the match on the table: for Kickertool and Frei by its players per side (Kickertool sends them with each match; Frei has "Einzel"), for MTFV by the league's format. Of the templates that fit (`kickertool:singles`, `kickertool:doubles`, `manual:singles`, `manual:doubles`, `manual:race`, `mtfv:race`, `mtfv:sets`), the first by file name that declares the most of it is on air; without a match, the chosen competition decides. There is no choice by hand: to change what is on air, change the templates.
 
 An `overlay_path` from earlier versions is copied into the overlays folder once and removed from the settings.
 

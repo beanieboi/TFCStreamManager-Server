@@ -64,7 +64,7 @@ impl MainWindow {
             .runtime
             .block_on(async { context.settings.write().await.competition = Some(kind) });
         Self::save_settings(context);
-        Self::show_overlays(context);
+        Self::follow_overlay(context);
     }
 
     pub(super) fn restore_competition(buttons: &CompetitionButtons, context: &ServerContext) {
@@ -95,7 +95,7 @@ impl MainWindow {
                 let now = scoreboard.as_ref().map(overlay_key);
                 if now != key {
                     key = now;
-                    Self::show_overlays(&context);
+                    Self::follow_overlay(&context);
                 } else {
                     // A new Kickertool match starts in sets.
                     Self::apply_template_format(&context);
@@ -220,7 +220,7 @@ impl MainWindow {
                 ctx.runtime
                     .block_on(async { ctx.settings.write().await.frei_kind = kind });
                 Self::save_settings(&ctx);
-                Self::show_overlays(&ctx);
+                Self::follow_overlay(&ctx);
             });
         }
 

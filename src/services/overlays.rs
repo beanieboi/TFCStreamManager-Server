@@ -95,17 +95,12 @@ impl Template {
             .sources
             .as_ref()
             .is_none_or(|sources| sources.iter().any(|s| s == source));
-        source_fits && self.fits_match(key)
-    }
-
-    /// Whether the template can show the match a key describes: a race
-    /// template never serves a set league, a singles template never a
-    /// doubles match, and a Frei Einzel or Doppel is played in sets. The
-    /// source does not matter here; the operator may choose any template for
-    /// a competition.
-    pub fn fits_match(&self, key: &str) -> bool {
+        // A race template never serves a set league, a singles template
+        // never a doubles match, and a Frei Einzel or Doppel is played in
+        // sets.
         let (format, players) = demands(key);
-        format.is_none_or(|f| self.format.is_none_or(|own| own == f))
+        source_fits
+            && format.is_none_or(|f| self.format.is_none_or(|own| own == f))
             && players.is_none_or(|p| self.players.is_none_or(|own| own == p))
     }
 
@@ -248,29 +243,18 @@ fn demands(key: &str) -> (Option<TemplateFormat>, Option<TemplatePlayers>) {
     }
 }
 
-/// The template for a selection key (see [`Template::fits`]): the
-/// operator's choice for that key while it still exists and fits (a race
-/// template never serves a set league), else the first one fitting it, else
-/// the first one.
-pub fn select<'a>(
-    templates: &'a [Template],
-    key: Option<&str>,
-    choices: &BTreeMap<String, String>,
-) -> Option<&'a Template> {
+/// The template for a selection key (see [`Template::fits`]): of those
+/// fitting it, the first that declares the most of what the key demands
+/// (templates are ordered by file name), else the first one.
+pub fn select<'a>(templates: &'a [Template], key: Option<&str>) -> Option<&'a Template> {
     let Some(key) = key else {
         return templates.first();
     };
-    // The first of the best: templates are ordered by file name.
-    let automatic = || {
-        let fitting = templates.iter().filter(|t| t.fits(key));
-        let best = fitting.clone().map(|t| t.declares(key)).max()?;
-        fitting.clone().find(|t| t.declares(key) == best)
-    };
-    choices
-        .get(key)
-        .and_then(|id| templates.iter().find(|t| &t.id == id))
-        .filter(|t| t.fits_match(key))
-        .or_else(automatic)
+    let fitting = || templates.iter().filter(|t| t.fits(key));
+    fitting()
+        .map(|t| t.declares(key))
+        .max()
+        .and_then(|best| fitting().find(|t| t.declares(key) == best))
         .or_else(|| templates.first())
 }
 
@@ -340,7 +324,7 @@ pub(crate) mod tests {
     }
 
     /// A folder with two templates, as a test fixture: one for Kickertool
-    /// and Frei in sets, one for MTFV races.
+    /// and Frei in sets, one for MTFV and Frei races.
     pub(crate) fn test_library() -> OverlayLibrary {
         let library = OverlayLibrary::new(temp_dir("fixture"));
         let dir = library.dir();
@@ -355,7 +339,7 @@ pub(crate) mod tests {
         std::fs::write(
             dir.join("mtfv_race_42.html"),
             r#"<html><head><meta name="tfc:name" content="MTFV Race 42">
-<meta name="tfc:sources" content="mtfv">
+<meta name="tfc:sources" content="mtfv manual">
 <meta name="tfc:format" content="race"></head>
 <body><div>{{teamA}} {{segmentNumber}}</div></body></html>"#,
         )
@@ -420,7 +404,7 @@ pub(crate) mod tests {
     fn templates_declare_sources_and_formats() {
         let library = test_library();
         let templates = library.templates();
-        let pick = |source| select(&templates, Some(source), &BTreeMap::new()).unwrap();
+        let pick = |source| select(&templates, Some(source)).unwrap();
         assert_eq!(pick("kickertool").id, "player_overlay");
         assert_eq!(pick("mtfv").id, "mtfv_race_42");
         let format = |id| library.get(id).unwrap().format;
@@ -498,30 +482,8 @@ pub(crate) mod tests {
                 r#"<meta name="tfc:sources" content="mtfv"><meta name="tfc:format" content="sets">"#,
             ),
         ];
-        let mut choices = BTreeMap::new();
-        assert_eq!(
-            select(&templates, Some("mtfv:race"), &choices).unwrap().id,
-            "race"
-        );
-        assert_eq!(
-            select(&templates, Some("mtfv:sets"), &choices).unwrap().id,
-            "sets"
-        );
-        choices.insert("mtfv:sets".to_owned(), "race".to_owned());
-        assert_eq!(
-            select(&templates, Some("mtfv:sets"), &choices).unwrap().id,
-            "sets",
-            "a choice that does not fit the format is ignored"
-        );
-        choices.insert("mtfv:race".to_owned(), "race".to_owned());
-        assert_eq!(
-            select(&templates, Some("mtfv:race"), &choices).unwrap().id,
-            "race"
-        );
-        assert_eq!(
-            select(&templates, Some("mtfv:race"), &choices).unwrap().id,
-            "race"
-        );
+        assert_eq!(select(&templates, Some("mtfv:race")).unwrap().id, "race");
+        assert_eq!(select(&templates, Some("mtfv:sets")).unwrap().id, "sets");
         assert!(
             template("any", "").fits("mtfv:sets"),
             "no tfc:format fits all"
@@ -541,22 +503,15 @@ pub(crate) mod tests {
             ),
             template("race", r#"<meta name="tfc:format" content="race">"#),
         ];
-        let mut choices = BTreeMap::new();
-        let pick = |key, choices: &BTreeMap<String, String>| {
-            select(&templates, Some(key), choices).unwrap().id.clone()
-        };
-        assert_eq!(pick("kickertool:singles", &choices), "einzel");
-        assert_eq!(pick("kickertool:doubles", &choices), "doppel");
-        choices.insert("kickertool:doubles".into(), "einzel".into());
-        assert_eq!(
-            pick("kickertool:doubles", &choices),
-            "doppel",
+        let pick = |key| select(&templates, Some(key)).unwrap().id.clone();
+        assert_eq!(pick("kickertool:singles"), "einzel");
+        assert_eq!(pick("kickertool:doubles"), "doppel");
+        assert!(
+            !templates[0].fits("kickertool:doubles"),
             "singles never for doubles"
         );
-        choices.insert("kickertool:doubles".into(), "race".into());
-        assert_eq!(
-            pick("kickertool:doubles", &choices),
-            "race",
+        assert!(
+            templates[2].fits("kickertool:doubles"),
             "no tfc:players fits both"
         );
     }
@@ -578,12 +533,7 @@ pub(crate) mod tests {
             ),
             template("plain", ""),
         ];
-        let pick = |key| {
-            select(&templates, Some(key), &BTreeMap::new())
-                .unwrap()
-                .id
-                .clone()
-        };
+        let pick = |key| select(&templates, Some(key)).unwrap().id.clone();
         assert_eq!(
             pick("manual:singles"),
             "einzel",
@@ -592,39 +542,25 @@ pub(crate) mod tests {
         assert_eq!(pick("manual:doubles"), "doppel");
         assert_eq!(pick("manual:race"), "a_race");
         assert!(
-            !templates[0].fits_match("manual:doubles"),
+            !templates[0].fits("manual:doubles"),
             "a Frei Doppel is sets"
         );
         assert!(
-            templates[3].fits_match("manual:doubles"),
+            templates[3].fits("manual:doubles"),
             "a plain template fits all"
         );
     }
 
     #[test]
-    fn selection_prefers_the_choice_while_it_exists() {
+    fn selection_falls_back_to_the_first() {
         let templates = [
             template("a", r#"<meta name="tfc:sources" content="manual">"#),
             template("b", r#"<meta name="tfc:sources" content="kickertool">"#),
         ];
-        let mut choices = BTreeMap::new();
-        assert_eq!(
-            select(&templates, Some("kickertool"), &choices).unwrap().id,
-            "b"
-        );
-        choices.insert("kickertool".to_owned(), "a".to_owned());
-        assert_eq!(
-            select(&templates, Some("kickertool"), &choices).unwrap().id,
-            "a"
-        );
-        choices.insert("kickertool".to_owned(), "gone".to_owned());
-        assert_eq!(
-            select(&templates, Some("kickertool"), &choices).unwrap().id,
-            "b"
-        );
-        assert_eq!(select(&templates, Some("other"), &choices).unwrap().id, "a");
-        assert_eq!(select(&templates, None, &choices).unwrap().id, "a");
-        assert!(select(&[], Some("kickertool"), &choices).is_none());
+        assert_eq!(select(&templates, Some("kickertool")).unwrap().id, "b");
+        assert_eq!(select(&templates, Some("other")).unwrap().id, "a");
+        assert_eq!(select(&templates, None).unwrap().id, "a");
+        assert!(select(&[], Some("kickertool")).is_none());
     }
 
     #[test]

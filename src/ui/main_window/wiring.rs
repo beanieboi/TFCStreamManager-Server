@@ -54,7 +54,7 @@ impl MainWindow {
             let context = Rc::clone(&context);
 
             dialog.run(move |result| {
-                let Some((mut new_settings, api_key)) = result else {
+                let Some((new_settings, api_key)) = result else {
                     return;
                 };
                 if let Err(e) = context.settings_service.save_api_key(&api_key) {
@@ -66,8 +66,6 @@ impl MainWindow {
                 let (port_changed, settings) = context.runtime.block_on(async {
                     let mut settings = context.settings.write().await;
                     let changed = settings.port != new_settings.port;
-                    // Chosen in the toolbar, not in the dialog.
-                    new_settings.overlay_choices = settings.overlay_choices.clone();
                     *settings = new_settings;
                     api.update_api_key(api_key).await;
                     (changed, settings.clone())
@@ -76,7 +74,7 @@ impl MainWindow {
                 // Possibly another overlay folder; open pages reload with
                 // its files.
                 context.settings_service.use_overlay_dir(&settings);
-                Self::show_overlays(&context);
+                Self::follow_overlay(&context);
                 if port_changed {
                     Self::restart_server(&context);
                 }
@@ -265,5 +263,14 @@ impl MainWindow {
                 });
             }
         });
+    }
+
+    pub(super) fn save_settings(context: &ServerContext) {
+        let settings = context
+            .runtime
+            .block_on(async { context.settings.read().await.clone() });
+        if let Err(e) = context.settings_service.save(&settings) {
+            tracing::error!("Failed to save settings: {}", e);
+        }
     }
 }

@@ -11,14 +11,11 @@ use super::{
 use crate::competition::Side;
 
 impl MainWindow {
-    /// The only toolbar: competition and overlay template on the left,
-    /// server and app actions on the right. The status label in between
+    /// The only toolbar: competition on the left, server and app actions on
+    /// the right. The status label in between
     /// only shows server errors.
     pub(super) fn build_header(competition_box: &GtkBox) -> (GtkBox, HeaderControls) {
         let header_box = GtkBox::new(Orientation::Horizontal, 8);
-
-        let overlay_combo = ComboBoxText::new();
-        overlay_combo.set_tooltip_text(Some("Overlay-Vorlage"));
 
         let status_label = Label::new(None);
         status_label.set_hexpand(true);
@@ -35,7 +32,6 @@ impl MainWindow {
         let debug_button = Button::with_label("Debug");
 
         header_box.append(competition_box);
-        header_box.append(&overlay_combo);
         header_box.append(&status_label);
         header_box.append(&retry_button);
         header_box.append(&overlay_button);
@@ -46,7 +42,6 @@ impl MainWindow {
             header_box,
             HeaderControls {
                 status_label,
-                overlay_combo,
                 overlay_button,
                 retry_button,
                 settings_button,

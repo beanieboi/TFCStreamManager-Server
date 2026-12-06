@@ -204,15 +204,13 @@ async fn log_requests(req: axum::http::Request<Body>, next: Next) -> impl IntoRe
 /// The template selected for the competition of the match on the table, or
 /// for the chosen competition while there is none (ADR 0010, 0012).
 async fn serve_selected_overlay(State(state): State<Arc<AppState>>) -> Response {
-    let settings = state.settings.read().await;
+    let competition = state.settings.read().await.competition;
     let source = state
         .overlay
         .overlay_key()
-        .or(settings.competition.map(|c| c.key().to_owned()));
-    let choices = settings.overlay_choices.clone();
-    drop(settings);
+        .or(competition.map(|c| c.key().to_owned()));
     let templates = state.overlays.templates();
-    match select_overlay(&templates, source.as_deref(), &choices) {
+    match select_overlay(&templates, source.as_deref()) {
         Some(template) => overlay_page(template, true),
         None => overlay_not_found(),
     }
@@ -449,11 +447,10 @@ mod tests {
     #[tokio::test]
     async fn root_serves_the_selection_for_the_competition_on_the_table() {
         let overlay = overlay_manager();
-        let mut settings = Settings::default();
-        settings
-            .overlay_choices
-            .insert("manual:race".into(), "mtfv_race_42".into());
-        settings.competition = Some(crate::services::CompetitionKind::Kickertool);
+        let settings = Settings {
+            competition: Some(crate::services::CompetitionKind::Kickertool),
+            ..Settings::default()
+        };
         let app = test_app(overlay.clone(), settings);
         let name = |body: String| {
             ["Turnier Einzel", "MTFV Race 42"]

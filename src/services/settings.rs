@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -73,9 +72,6 @@ pub struct Settings {
     /// The overlay folder; `None` is `overlays/` in the config dir.
     #[serde(default)]
     pub overlay_dir: Option<PathBuf>,
-    /// Overlay template chosen by hand, by source (ADR 0010).
-    #[serde(default)]
-    pub overlay_choices: BTreeMap<String, String>,
     #[serde(default)]
     pub competition: Option<CompetitionKind>,
     /// The kind of the last Frei match.
@@ -156,7 +152,6 @@ impl Default for Settings {
             refresh_interval: DEFAULT_REFRESH_INTERVAL,
             legacy_overlay_path: None,
             overlay_dir: None,
-            overlay_choices: BTreeMap::new(),
             competition: None,
             frei_kind: FreiKind::default(),
             mtfv_league: None,
@@ -322,7 +317,6 @@ mod tests {
         assert_eq!(s.port, 8080);
         assert_eq!(s.refresh_interval, 30);
         assert!(s.legacy_overlay_path.is_none());
-        assert!(s.overlay_choices.is_empty());
     }
 
     #[test]
@@ -371,7 +365,6 @@ mod tests {
             refresh_interval: 5,
             legacy_overlay_path: Some("/custom.html".into()),
             overlay_dir: Some("/srv/overlays".into()),
-            overlay_choices: BTreeMap::from([("kickertool".into(), "player_overlay".into())]),
             competition: Some(CompetitionKind::Mtfv),
             frei_kind: FreiKind::Race,
             mtfv_league: Some(72),
@@ -383,7 +376,6 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         assert!(!json.contains("overlay_path"));
         let s2: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(s2.overlay_choices, s.overlay_choices);
         assert_eq!(s2.tracker_home_end, "B");
         assert_eq!(s2.overlay_dir, s.overlay_dir);
         assert_eq!(s2.competition, s.competition);

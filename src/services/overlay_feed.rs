@@ -121,6 +121,10 @@ impl OverlayFeed {
         });
     }
 
+    pub fn selected_template(&self) -> Option<String> {
+        self.inner.selected_template.borrow().clone()
+    }
+
     pub fn subscribe_selected_template(&self) -> watch::Receiver<Option<String>> {
         self.inner.selected_template.subscribe()
     }

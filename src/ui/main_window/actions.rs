@@ -30,9 +30,7 @@ impl MainWindow {
                 *context.web_server.borrow_mut() = Some(server);
                 context.status_label.set_text("");
                 context.overlay_button.set_sensitive(true);
-                context
-                    .overlay_button
-                    .set_tooltip_text(Some(&Self::overlay_url(port)));
+                Self::show_overlay_tooltip(context);
                 context.retry_button.set_visible(false);
                 Self::advertise(context, port, ServerState::Running);
             }
@@ -42,7 +40,7 @@ impl MainWindow {
                     .status_label
                     .set_text(&format!("Server läuft nicht: {e:#}"));
                 context.overlay_button.set_sensitive(false);
-                context.overlay_button.set_tooltip_text(None);
+                Self::show_overlay_tooltip(context);
                 context.retry_button.set_visible(true);
                 Self::advertise(context, port, ServerState::Started);
             }
