@@ -71,7 +71,7 @@ impl ApiState {
 /// Routes to nest under `/api`. Open SSE streams end when `shutdown` turns
 /// true, so a graceful shutdown does not wait for them forever.
 pub fn router(services: MatchServices, shutdown: watch::Receiver<bool>) -> Router {
-    let trackers = super::trackers::router(services.trackers.clone(), Some(services.store.clone()));
+    let trackers = super::trackers::router(services.trackers.clone(), services.store.clone());
     Router::new()
         .route(
             "/match",

@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::MatchStore;
-use crate::competition::{Event, Side};
+use crate::competition::{Event, Scoreboard, Side, TableMatch};
 
 /// A phone that has not reported for this long is shown as offline.
 pub const OFFLINE_AFTER: Duration = Duration::from_secs(15);
@@ -272,66 +272,90 @@ fn steady(previous: Option<&TrackerReport>, report: &TrackerReport, side: Side) 
     (steady.goals.is_some() || steady.sets.is_some() || steady.timeouts.is_some()).then_some(steady)
 }
 
-/// Puts a tracker's steady sets and timeouts into the match on the table,
-/// where they differ. Refusals (no match, match over, sets not entered by
-/// hand) are only logged.
+/// Counters to put into the match, home and away; `None` leaves one as it
+/// is.
+#[derive(Debug, Default)]
+struct Wanted {
+    goals: (Option<u16>, Option<u16>),
+    sets: (Option<u16>, Option<u16>),
+    timeouts: (Option<u16>, Option<u16>),
+}
+
+impl Wanted {
+    /// The wanted values, the shown ones where none is wanted.
+    fn fill(want: (Option<u16>, Option<u16>), shown: (u16, u16)) -> (u16, u16) {
+        (want.0.unwrap_or(shown.0), want.1.unwrap_or(shown.1))
+    }
+
+    /// Whether the scoreboard shows other counters than wanted.
+    fn differs(&self, sb: &Scoreboard) -> bool {
+        let goals = (sb.home.score, sb.away.score);
+        let timeouts = (sb.home.timeouts, sb.away.timeouts);
+        Self::fill(self.goals, goals) != goals
+            || sets_of(sb).is_some_and(|sets| Self::fill(self.sets, sets) != sets)
+            || Self::fill(self.timeouts, timeouts) != timeouts
+    }
+
+    /// Corrects goals, sets and timeouts where they differ, each on its own:
+    /// sets refused (e.g. an MTFV set league) still let the timeouts
+    /// through. Refusals are only logged.
+    fn correct(&self, m: &mut TableMatch) {
+        let apply = |m: &mut TableMatch, what: &str, event: Event| {
+            if let Err(e) = m.apply(event, m.revision()) {
+                tracing::debug!("Tracker {what} {event:?} not taken: {e}");
+            }
+        };
+        let sb = m.scoreboard();
+        let shown = (sb.home.score, sb.away.score);
+        let (home, away) = Self::fill(self.goals, shown);
+        if (home, away) != shown {
+            apply(m, "goals", Event::Correct { home, away });
+        }
+        let sb = m.scoreboard();
+        if let Some(shown) = sets_of(&sb) {
+            let (home, away) = Self::fill(self.sets, shown);
+            if (home, away) != shown {
+                apply(m, "sets", Event::CorrectSets { home, away });
+            }
+        }
+        let sb = m.scoreboard();
+        let shown = (sb.home.timeouts, sb.away.timeouts);
+        let (home, away) = Self::fill(self.timeouts, shown);
+        if (home, away) != shown {
+            apply(m, "timeouts", Event::CorrectTimeouts { home, away });
+        }
+    }
+}
+
+fn sets_of(sb: &Scoreboard) -> Option<(u16, u16)> {
+    sb.home.game_sets.zip(sb.away.game_sets)
+}
+
+/// Puts a tracker's steady goals, sets and timeouts into the match on the
+/// table, where they differ. Refusals (no match, match over, sets not
+/// entered by hand) are only logged.
 async fn apply_counters(store: &MatchStore, steady: Steady) {
     let side = steady.side;
-    let pick = |(home, away): (u16, u16)| if side == Side::Home { home } else { away };
-    let with = |(home, away): (u16, u16), value: u16| match side {
-        Side::Home => (value, away),
-        Side::Away => (home, value),
+    let for_side = |value: Option<u16>| match side {
+        Side::Home => (value, None),
+        Side::Away => (None, value),
     };
-    let sets_of = |sb: &crate::competition::Scoreboard| sb.home.game_sets.zip(sb.away.game_sets);
-    let timeouts_of = |sb: &crate::competition::Scoreboard| (sb.home.timeouts, sb.away.timeouts);
-    let goals_of = |sb: &crate::competition::Scoreboard| (sb.home.score, sb.away.score);
-    let differs = |sb: &crate::competition::Scoreboard| {
-        let goals = steady.goals.is_some_and(|want| pick(goals_of(sb)) != want);
-        let sets = steady
-            .sets
-            .zip(sets_of(sb))
-            .is_some_and(|(want, shown)| pick(shown) != want);
-        let timeouts = steady
-            .timeouts
-            .is_some_and(|want| pick(timeouts_of(sb)) != want);
-        (goals, sets, timeouts)
+    let wanted = Wanted {
+        goals: for_side(steady.goals),
+        sets: for_side(steady.sets),
+        timeouts: for_side(steady.timeouts),
     };
     // Reports come every few seconds; most change nothing.
-    if store
-        .scoreboard()
-        .is_none_or(|sb| differs(&sb) == (false, false, false))
-    {
+    if store.scoreboard().is_none_or(|sb| !wanted.differs(&sb)) {
         return;
     }
-    let result = store
+    match store
         .mutate_current(|m, _| {
-            // Each on its own: sets refused (e.g. an MTFV set league) still
-            // let the timeouts through.
-            let (goals, _, _) = differs(&m.scoreboard());
-            if goals && let Some(want) = steady.goals {
-                let (home, away) = with(goals_of(&m.scoreboard()), want);
-                if let Err(e) = m.apply(Event::Correct { home, away }, m.revision()) {
-                    tracing::debug!("Tracker goals {side:?} {want} not taken: {e}");
-                }
-            }
-            let sb = m.scoreboard();
-            let (_, sets, timeouts) = differs(&sb);
-            if sets && let (Some(want), Some(shown)) = (steady.sets, sets_of(&sb)) {
-                let (home, away) = with(shown, want);
-                if let Err(e) = m.apply(Event::CorrectSets { home, away }, m.revision()) {
-                    tracing::debug!("Tracker sets {side:?} {want} not taken: {e}");
-                }
-            }
-            if timeouts && let Some(want) = steady.timeouts {
-                let (home, away) = with(timeouts_of(&m.scoreboard()), want);
-                if let Err(e) = m.apply(Event::CorrectTimeouts { home, away }, m.revision()) {
-                    tracing::debug!("Tracker timeouts {side:?} {want} not taken: {e}");
-                }
-            }
+            wanted.correct(m);
             Ok(())
         })
-        .await;
-    match result {
+        .await
+    {
         Ok(_) => tracing::info!(
             "Tracker {side:?}: goals {:?}, sets {:?}, timeouts {:?}",
             steady.goals,
@@ -362,60 +386,19 @@ pub async fn take_readings(trackers: &Trackers, store: &MatchStore) {
             .and_then(|(_, r)| get(r))
             .and_then(|v| u16::try_from(v).ok())
     };
-    let pair = |shown: (u16, u16), get: fn(&Reading) -> Option<u32>| {
-        (
-            value(Side::Home, get).unwrap_or(shown.0),
-            value(Side::Away, get).unwrap_or(shown.1),
-        )
+    let pair = |get: fn(&Reading) -> Option<u32>| (value(Side::Home, get), value(Side::Away, get));
+    let wanted = Wanted {
+        goals: pair(|r| r.goals),
+        sets: pair(|r| r.sets),
+        timeouts: pair(|r| r.timeouts),
     };
-    let result = store
+    match store
         .mutate_current(|m, _| {
-            let sb = m.scoreboard();
-            let goals = pair((sb.home.score, sb.away.score), |r| r.goals);
-            if goals != (sb.home.score, sb.away.score)
-                && let Err(e) = m.apply(
-                    Event::Correct {
-                        home: goals.0,
-                        away: goals.1,
-                    },
-                    m.revision(),
-                )
-            {
-                tracing::debug!("Tracker goals {goals:?} not taken: {e}");
-            }
-            let sb = m.scoreboard();
-            if let Some(shown) = sb.home.game_sets.zip(sb.away.game_sets) {
-                let sets = pair(shown, |r| r.sets);
-                if sets != shown
-                    && let Err(e) = m.apply(
-                        Event::CorrectSets {
-                            home: sets.0,
-                            away: sets.1,
-                        },
-                        m.revision(),
-                    )
-                {
-                    tracing::debug!("Tracker sets {sets:?} not taken: {e}");
-                }
-            }
-            let sb = m.scoreboard();
-            let shown = (sb.home.timeouts, sb.away.timeouts);
-            let timeouts = pair(shown, |r| r.timeouts);
-            if timeouts != shown
-                && let Err(e) = m.apply(
-                    Event::CorrectTimeouts {
-                        home: timeouts.0,
-                        away: timeouts.1,
-                    },
-                    m.revision(),
-                )
-            {
-                tracing::debug!("Tracker timeouts {timeouts:?} not taken: {e}");
-            }
+            wanted.correct(m);
             Ok(())
         })
-        .await;
-    match result {
+        .await
+    {
         Ok(_) => tracing::info!(
             "Tracker readings taken for home at end {}",
             trackers.home_end()
@@ -440,13 +423,12 @@ fn forget_old(phones: &mut HashMap<String, (TrackerReport, Instant)>, now: Insta
 #[derive(Clone)]
 struct TrackerState {
     trackers: Trackers,
-    /// Where the phones' timeouts go; `None` keeps reports apart from any
-    /// match.
-    store: Option<MatchStore>,
+    /// Where the phones' counters go.
+    store: MatchStore,
 }
 
 /// Routes to nest under `/api`.
-pub fn router(trackers: Trackers, store: Option<MatchStore>) -> Router {
+pub fn router(trackers: Trackers, store: MatchStore) -> Router {
     Router::new()
         .route("/trackers", get(list).post(post_report))
         .with_state(TrackerState { trackers, store })
@@ -467,8 +449,8 @@ async fn post_report(
         )
             .into_response();
     }
-    if let (Some(steady), Some(store)) = (state.trackers.report(report), &state.store) {
-        apply_counters(store, steady).await;
+    if let Some(steady) = state.trackers.report(report) {
+        apply_counters(&state.store, steady).await;
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -531,7 +513,7 @@ mod tests {
 
     #[tokio::test]
     async fn full_report_is_listed_with_last_seen() {
-        let app = router(Trackers::default(), None);
+        let app = router(Trackers::default(), MatchStore::in_memory());
         assert_eq!(post(&app, full_report()).await, StatusCode::NO_CONTENT);
 
         let (status, body) = call(&app, "GET", "/trackers", None).await;
@@ -549,7 +531,7 @@ mod tests {
 
     #[tokio::test]
     async fn minimal_report_and_nulls_are_accepted() {
-        let app = router(Trackers::default(), None);
+        let app = router(Trackers::default(), MatchStore::in_memory());
         assert_eq!(
             post(&app, json!({"id": "a", "name": "Pixel"})).await,
             StatusCode::NO_CONTENT
@@ -568,7 +550,7 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_fields_are_ignored() {
-        let app = router(Trackers::default(), None);
+        let app = router(Trackers::default(), MatchStore::in_memory());
         let mut report = full_report();
         report["thermal"] = json!({"state": "light"});
         report["battery"]["voltage_mv"] = json!(4100);
@@ -577,7 +559,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_or_empty_id_is_422() {
-        let app = router(Trackers::default(), None);
+        let app = router(Trackers::default(), MatchStore::in_memory());
         assert_eq!(
             post(&app, json!({"name": "Pixel"})).await,
             StatusCode::UNPROCESSABLE_ENTITY
@@ -591,7 +573,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_report_replaces_the_last_and_phones_are_sorted() {
-        let app = router(Trackers::default(), None);
+        let app = router(Trackers::default(), MatchStore::in_memory());
         post(&app, json!({"id": "2", "name": "Pixel"})).await;
         post(&app, json!({"id": "1", "name": "Pixel"})).await;
         post(
@@ -653,7 +635,7 @@ mod tests {
             )
         };
         store.replace(Some(new_match())).await;
-        let app = router(Trackers::default(), Some(store.clone()));
+        let app = router(Trackers::default(), store.clone());
         let report = json!({ "id": "b", "side": "away", "reading": { "sets": 1, "timeouts": 2 } });
         post(&app, report.clone()).await;
         post(&app, report.clone()).await;
@@ -678,7 +660,7 @@ mod tests {
         use crate::services::match_store::tests::sample_day;
         let store = MatchStore::in_memory();
         store.replace(Some(sample_day())).await;
-        let app = router(Trackers::default(), Some(store.clone()));
+        let app = router(Trackers::default(), store.clone());
         let timeouts = || {
             let sb = store.scoreboard().unwrap();
             (sb.home.timeouts, sb.away.timeouts)
@@ -711,7 +693,7 @@ mod tests {
         let store = MatchStore::in_memory();
         store.replace(Some(sample_day())).await;
         let trackers = Trackers::default();
-        let app = router(trackers.clone(), Some(store.clone()));
+        let app = router(trackers.clone(), store.clone());
         let phone_b = || {
             json!({ "id": "b", "ip": "192.168.1.228", "table_end": "B", "side": "away",
                     "reading": { "timeouts": 1 } })
@@ -748,7 +730,7 @@ mod tests {
         let store = MatchStore::in_memory();
         store.replace(Some(sample_day())).await;
         let trackers = Trackers::default();
-        let app = router(trackers.clone(), None);
+        let app = router(trackers.clone(), MatchStore::in_memory());
         let phone = |id: &str, end: &str, goals: u32, timeouts: u32| {
             json!({ "id": id, "table_end": end, "side": "home",
                     "reading": { "goals": goals, "timeouts": timeouts } })
