@@ -33,15 +33,15 @@ use crate::competition::{
 };
 use crate::mtfv::{FormatRules, MtfvClient, fixtures_on};
 
-/// What the match day API works on: the store and the competition source.
+/// What the match API works on: the store and the competition source.
 #[derive(Clone)]
 pub struct MatchServices {
     pub store: MatchStore,
     pub mtfv: Arc<MtfvClient>,
     /// For the MTFV race target.
     pub settings: Arc<RwLock<Settings>>,
-    /// Health of the tracker phones. Here because the phones use this API;
-    /// their reports never touch the match.
+    /// The tracker phones. Here because the phones use this API; their
+    /// steady counters correct the match.
     pub trackers: Trackers,
 }
 
@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reads_are_404_without_match_day() {
+    async fn reads_are_404_without_a_match() {
         let (app, _, _) = app();
         assert_eq!(
             call(&app, "GET", "/scoreboard", None).await.0,
@@ -586,7 +586,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clear_removes_match_day() {
+    async fn clear_removes_the_match() {
         let (app, store, _) = app();
         load(&store).await;
         assert_eq!(

@@ -13,7 +13,7 @@ A Linux desktop application for managing streaming overlays for table football (
 - **Live scores** from the app or the tablet, for every competition: goals, undo, corrections, players
 
 - **Web Server** - Serves customizable HTML overlays (default port 8080)
-- **mDNS/Bonjour Discovery** - Automatically advertises the service on your local network as "TFCStream"
+- **mDNS/Bonjour Discovery** - Automatically advertises the service on your local network as "TFCStreamServer"
 - **Secure API Key Storage** - Uses the system keyring (Secret Service)
 - **Customizable Templates** - HTML and CSS with `{{placeholders}}`, updated live over SSE
 - **Logging** - Everything is logged to a file; the "Debug" window shows its tail live
@@ -73,10 +73,15 @@ Every match put on the table and every change of its score is also appended to `
 | `GET` | `/api/match` | Setup: teams, rosters, units, lineups, event log |
 | `GET` | `/api/scoreboard` | Derived state with its `revision` |
 | `GET` | `/api/events` | SSE for the tablet, event `scoreboard` with the current state on connect and on every change (`null` when none) |
-| `POST` | `/api/intents` | `{"revision": 3, "type": "goal", "side": "home"}`; also `undo`, `select` (`"unit": 2`, sets only), `finish`, `correct` (`"home": 4, "away": 2`: goals of the current set, or the race totals), `set_won` (`"side": "home"`: ends the current set; single games start the next at 0:0, MTFV games keep its goals), `correct_sets` (`"home": 1, "away": 1`, single games), `select` (`"unit": n`: MTFV, the first set of the next game) |
+| `POST` | `/api/intents` | `{"revision": 3, "type": "goal", "side": "home"}`; also `undo`, `select` (`"unit": n`: set formats only; MTFV: the first set of the next game), `finish`, `correct` (`"home": 4, "away": 2`: goals of the current set, or the race totals), `set_won` (`"side": "home"`: ends the current set; single games start the next at 0:0, MTFV games keep its goals), `correct_sets` (`"home": 1, "away": 1`, single games), `timeout` (`"side": "home"`: counted per set, per segment in a race), `correct_timeouts` (`"home": 1, "away": 0`, the current set) |
 | `PUT` | `/api/lineups` | `{"revision": 3, "side": "away", "slot": "D1", "players": ["123", "Max Muster"]}`: roster ids or typed names |
 | `PUT` | `/api/setup` | `{"revision": 3, "labels": {"tournament": "Cup", "round": "Finale"}, "home": "A", "away": "B"}`, each optional |
 | `PUT` | `/api/format` | `{"revision": 3, "format": {"kind": "race", "target": 10}}`, Kickertool and Frei only |
+| `GET` | `/api/overlay` | SSE for the overlay pages (see [Writing a template](#writing-a-template)) |
+| `POST` | `/api/trackers` | A tracker phone's report (health and the counters it reads); counters read the same twice in a row go to the match, for the team at the phone's table end |
+| `GET` | `/api/trackers` | The latest report per phone with `last_seen_s` |
+| `GET` | `/api/debug` | The match, the overlay view, the tracker phones and the latest changes with who made them |
+| `POST` | `/api/debug/feedback` | What is really on the table (any JSON object), stored with a snapshot of `/api/debug` in `feedback.jsonl` next to the log. `/debug` is a page for both |
 
 Every change carries the `revision` the client last saw. A stale one is answered with `409` and the current `scoreboard`. Invalid commands are `422`, and no match on the table is `404`.
 
@@ -112,6 +117,8 @@ Settings are stored in `~/.config/TFCStreamManager/`:
 | `port` | `8080` | Web server port (1024–65535); an invalid entry in the settings keeps the old one |
 | `refresh_interval` | `30` | Kickertool polling interval in seconds (1–300) |
 | `competition` | `null` | `kickertool`, `mtfv` or `manual` (Frei), as chosen in the toolbar |
+| `frei_kind` | `doubles` | The kind of the last Frei match: `singles`, `doubles` or `race` |
+| `tracker_home_end` | `A` | The table end the home team plays at ("Heim spielt an") |
 | `race_target` | `42` | Goals to win a race; a draw is one goal before it (MTFV) |
 | `race_segment` | `6` | Goals per race segment; the segments follow (42 in sixes: 7). `0`: none |
 | `race_games` | `DDEDEDD` | Frei races: the game of each segment, `D` (Doppel) or `E` (Einzel); missing segments are Doppel |

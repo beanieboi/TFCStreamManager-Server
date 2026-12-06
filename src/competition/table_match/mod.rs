@@ -248,7 +248,7 @@ pub enum CommandError {
     UnitDone(usize),
     #[error("units cannot be selected in a race")]
     SelectInRace,
-    #[error("slot {0} is not part of this match day")]
+    #[error("slot {0} is not part of this match")]
     NoSuchSlot(Slot),
     #[error("slot {slot} takes at most {max} players")]
     TooManyPlayers { slot: Slot, max: usize },
@@ -262,7 +262,7 @@ pub enum CommandError {
     NotLastSet,
     #[error("the match is not a race")]
     NotARace,
-    #[error("a match day needs at least one unit")]
+    #[error("a match needs at least one unit")]
     NoUnits,
 }
 
@@ -572,7 +572,7 @@ impl TableMatch {
     }
 
     /// Fills a lineup from the source without validation against the roster
-    /// and without bumping the revision. Used while building a match day.
+    /// and without bumping the revision. Used while building a match.
     pub(crate) fn prefill_lineup(&mut self, side: Side, slot: Slot, player_ids: Vec<String>) {
         if !player_ids.is_empty() {
             self.lineups

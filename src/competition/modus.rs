@@ -90,7 +90,7 @@ impl From<Slot> for String {
     }
 }
 
-/// One unit of a match day template.
+/// One unit of a match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitSpec {
     pub home: Slot,

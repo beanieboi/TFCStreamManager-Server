@@ -145,7 +145,7 @@ pub struct SideView {
     pub team: String,
     /// Goals in the current set, or the running total in a race.
     pub score: u16,
-    /// Sets won over the match day, or the running total in a race.
+    /// Sets won over the match, or the running total in a race.
     pub match_points: u16,
     /// Sets won in the current game. Absent in a race.
     pub game_sets: Option<u16>,

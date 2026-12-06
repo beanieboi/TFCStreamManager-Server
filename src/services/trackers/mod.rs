@@ -208,7 +208,7 @@ fn forget_old(phones: &mut HashMap<String, (TrackerReport, Instant)>, now: Insta
 #[derive(Clone)]
 struct TrackerState {
     trackers: Trackers,
-    /// Where the phones' counters go.
+    /// The match the phones' counters correct.
     store: MatchStore,
 }
 

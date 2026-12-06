@@ -63,7 +63,7 @@ struct Inner {
 }
 
 impl MatchStore {
-    /// Restores the match day persisted at `path`, if any. Matches and
+    /// Restores the match persisted at `path`, if any. Matches and
     /// score changes go to `log`, if given.
     pub fn open(path: PathBuf, log: Option<MatchLog>) -> Self {
         let day = match std::fs::read_to_string(&path) {
@@ -152,7 +152,8 @@ impl MatchStore {
         self.inner.day.lock().await.clone()
     }
 
-    /// Replaces the match day. The previous log is discarded.
+    /// Replaces the match on the table. The previous event log is
+    /// discarded.
     pub async fn replace(&self, day: Option<TableMatch>) {
         match &day {
             Some(m) => tracing::info!(
@@ -221,8 +222,9 @@ impl MatchStore {
             .await
     }
 
-    /// Runs a command against the current revision, for server-side inputs
-    /// that hold no revision of their own (the `/scores` adapter).
+    /// Runs a command against the current revision, for inputs that hold no
+    /// revision of their own: the `/scores` adapter, the tracker phones and
+    /// the server UI.
     pub async fn mutate_current(
         &self,
         f: impl FnOnce(&mut TableMatch, u64) -> Result<(), CommandError>,
@@ -316,7 +318,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn apply_without_match_day() {
+    async fn apply_without_a_match() {
         let store = MatchStore::in_memory();
         assert_eq!(store.apply(Event::Undo, 0).await, Err(StoreError::NoMatch));
     }

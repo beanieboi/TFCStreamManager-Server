@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Rust 1.85+
+- Rust 1.88+ (edition 2024, let chains)
 - GTK4 development libraries
 
 ## Building from Source
