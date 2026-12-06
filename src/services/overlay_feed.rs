@@ -256,24 +256,12 @@ mod tests {
 
     #[test]
     fn the_key_names_what_decides_the_template() {
-        use crate::competition::{Competition, Labels, MatchFormat, TableMatch, Team};
+        use crate::competition::test_support::{frei, kickertool};
+        use crate::competition::{Competition, MatchFormat};
         let single = |competition, singles| {
-            overlay_key(
-                &TableMatch::single_game(
-                    competition,
-                    Labels::default(),
-                    Team::named("A"),
-                    Team::named("B"),
-                    singles,
-                    MatchFormat::Sets {},
-                )
-                .scoreboard(),
-            )
-        };
-        let kickertool = || Competition::Kickertool {
-            tournament_id: "t".into(),
-            table_id: "c".into(),
-            match_id: "m".into(),
+            let mut m = frei(MatchFormat::Sets {}, singles);
+            m.competition = competition;
+            overlay_key(&m.scoreboard())
         };
         assert_eq!(single(kickertool(), true), "kickertool:singles");
         assert_eq!(single(kickertool(), false), "kickertool:doubles");

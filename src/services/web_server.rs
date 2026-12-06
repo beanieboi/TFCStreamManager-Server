@@ -361,9 +361,9 @@ mod tests {
     use crate::competition::MatchFormat;
     use crate::competition::test_support::frei;
     use crate::services::MatchStore;
-    use crate::test_support::{SseReader, match_services};
-    use axum::body::to_bytes;
+    use crate::test_support::{SseReader, call, get_text, match_services};
     use axum::http::Request;
+    use serde_json::json;
     use tower::ServiceExt;
 
     fn test_app(overlay: OverlayFeed, settings: Settings) -> Router {
@@ -384,26 +384,16 @@ mod tests {
         OverlayFeed::new(MatchStore::in_memory(), "/nonexistent".into())
     }
 
-    async fn get_page(app: Router, uri: &str) -> (StatusCode, String) {
-        let response = app
-            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        let status = response.status();
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, String::from_utf8(body.to_vec()).unwrap())
-    }
-
     #[tokio::test]
     async fn overlays_by_name() {
         let app = test_app(overlay_manager(), Settings::default());
-        let (status, body) = get_page(app.clone(), "/overlay/mtfv_race_42").await;
+        let (status, body) = get_text(&app, "/overlay/mtfv_race_42").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains(r#"content="MTFV Race 42""#));
-        let (status, with_extension) = get_page(app.clone(), "/overlay/mtfv_race_42.html").await;
+        let (status, with_extension) = get_text(&app, "/overlay/mtfv_race_42.html").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(with_extension, body);
-        let (status, _) = get_page(app, "/overlay/missing").await;
+        let (status, _) = get_text(&app, "/overlay/missing").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
@@ -422,10 +412,7 @@ mod tests {
         };
 
         // No match: the chosen competition decides.
-        assert_eq!(
-            name(get_page(app.clone(), "/").await.1),
-            Some("Turnier Einzel")
-        );
+        assert_eq!(name(get_text(&app, "/").await.1), Some("Turnier Einzel"));
         // A Frei race on the table: its competition and kind decide.
         let race = frei(
             MatchFormat::Race {
@@ -435,18 +422,18 @@ mod tests {
             false,
         );
         overlay.store().replace(Some(race)).await;
-        assert_eq!(name(get_page(app, "/").await.1), Some("MTFV Race 42"));
+        assert_eq!(name(get_text(&app, "/").await.1), Some("MTFV Race 42"));
     }
 
     #[tokio::test]
     async fn pages_get_the_overlay_script_and_raw_placeholders() {
         let app = test_app(overlay_manager(), Settings::default());
-        let (_, root) = get_page(app.clone(), "/").await;
+        let (_, root) = get_text(&app, "/").await;
         assert!(root.contains(r#"<script src="/overlay.js" data-follow></script>"#));
         assert!(root.contains("{{teamA}}"), "the script fills placeholders");
-        let (_, named) = get_page(app.clone(), "/overlay/player_overlay").await;
+        let (_, named) = get_text(&app, "/overlay/player_overlay").await;
         assert!(named.contains(r#"<script src="/overlay.js"></script>"#));
-        let (status, script) = get_page(app, "/overlay.js").await;
+        let (status, script) = get_text(&app, "/overlay.js").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             script,
@@ -466,7 +453,6 @@ mod tests {
         );
     }
 
-    /// Reads SSE frames until `count` events of the given names arrived.
     #[tokio::test]
     async fn overlay_stream_pushes_views_and_reloads() {
         let overlay = overlay_manager();
@@ -499,39 +485,16 @@ mod tests {
         );
     }
 
-    async fn post_scores(app: Router, json: &str) -> StatusCode {
-        app.oneshot(
-            Request::post("/scores")
-                .header("content-type", "application/json")
-                .body(Body::from(json.to_owned()))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
-        .status()
-    }
-
     #[tokio::test]
     async fn tracker_reports_are_served_under_api_and_leave_the_match_alone() {
         let overlay = overlay_manager();
         let app = test_app(overlay.clone(), Settings::default());
-        let status = app
-            .clone()
-            .oneshot(
-                Request::post("/api/trackers")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"id":"a","name":"Pixel","reading":{"goals":3}}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-            .status();
+        let report = json!({"id": "a", "name": "Pixel", "reading": {"goals": 3}});
+        let (status, _) = call(&app, "POST", "/api/trackers", Some(report)).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
-        let (status, body) = get_page(app, "/api/trackers").await;
+        let (status, body) = call(&app, "GET", "/api/trackers", None).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains(r#""name":"Pixel""#), "{body}");
+        assert_eq!(body[0]["name"], "Pixel");
         assert!(overlay.store().current().await.is_none());
     }
 
@@ -539,12 +502,17 @@ mod tests {
     async fn scores_start_a_frei_match_and_correct_the_score() {
         let overlay = overlay_manager();
         let app = test_app(overlay.clone(), Settings::default());
-        let status = post_scores(
-            app.clone(),
-            r#"{"teamAName":"Halle","teamBName":"Jena","teamAScore":3,"teamBScore":1,
-                "teamAPlayer":"Ann / Bo","eventName":"Liga"}"#,
+        let status = call(
+            &app,
+            "POST",
+            "/scores",
+            Some(
+                json!({"teamAName":"Halle","teamBName":"Jena","teamAScore":3,"teamBScore":1,
+                "teamAPlayer":"Ann / Bo","eventName":"Liga"}),
+            ),
         )
-        .await;
+        .await
+        .0;
         assert_eq!(status, StatusCode::OK);
         let sb = overlay.store().scoreboard().unwrap();
         assert_eq!(sb.competition, crate::competition::CompetitionKind::Manual);
@@ -557,8 +525,18 @@ mod tests {
         assert_eq!(sb.home.players.len(), 2);
 
         // Only the score: names stay, and an unchanged score adds no event.
-        post_scores(app.clone(), r#"{"teamAScore":4}"#).await;
-        post_scores(app, r#"{"teamAScore":4}"#).await;
+        assert_eq!(
+            call(&app, "POST", "/scores", Some(json!({"teamAScore":4})))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            call(&app, "POST", "/scores", Some(json!({"teamAScore":4})))
+                .await
+                .0,
+            StatusCode::OK
+        );
         let m = overlay.store().current().await.unwrap();
         assert_eq!(m.home.name, "Halle");
         assert_eq!(m.scoreboard().home.score, 4);
@@ -573,7 +551,17 @@ mod tests {
             .replace(Some(crate::competition::test_support::sample_match()))
             .await;
         let app = test_app(overlay.clone(), Settings::default());
-        post_scores(app, r#"{"teamAScore":2,"teamBScore":0}"#).await;
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                "/scores",
+                Some(json!({"teamAScore":2,"teamBScore":0})),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
         let sb = overlay.store().scoreboard().unwrap();
         assert_eq!(sb.competition, crate::competition::CompetitionKind::Manual);
         assert_eq!((sb.home.score, sb.away.score), (2, 0));

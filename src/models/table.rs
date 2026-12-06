@@ -47,7 +47,7 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_from_json() {
+    fn reads_the_api_field_names() {
         let json = r#"{"id": "t1", "number": 2, "name": "Finals", "currentMatchId": "m1"}"#;
         let t: Table = serde_json::from_str(json).unwrap();
         assert_eq!(t.id, "t1");

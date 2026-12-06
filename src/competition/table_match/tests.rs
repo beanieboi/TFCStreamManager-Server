@@ -1,6 +1,6 @@
 use super::*;
 use crate::competition::Outcome;
-use crate::competition::test_support::{LANDESLIGA, frei, goal, play_unit, with_modus, won};
+use crate::competition::test_support::{LANDESLIGA, apply, frei, goal, play_unit, with_modus, won};
 
 #[test]
 fn race_from_adr_example() {
@@ -40,9 +40,8 @@ fn race_draw_at_41() {
     let p = m.progress();
     assert_eq!(p.totals(), (41, 41));
     assert_eq!(p.outcome, Some(Outcome::Draw));
-    let rev = m.revision();
     assert_eq!(
-        m.apply(Event::Goal { side: Side::Home }, rev),
+        apply(&mut m, Event::Goal { side: Side::Home }),
         Err(CommandError::Finished)
     );
 }
@@ -54,8 +53,7 @@ fn undo_crosses_segment_boundary() {
         goal(&mut m, Side::Away);
     }
     assert_eq!(m.progress().current, 1);
-    let rev = m.revision();
-    m.apply(Event::Undo, rev).unwrap();
+    apply(&mut m, Event::Undo).unwrap();
     let p = m.progress();
     assert_eq!(p.current, 0);
     assert_eq!(p.scores[0], (0, 5));
@@ -67,18 +65,14 @@ fn undo_reverts_finish_and_double_undo() {
     let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G");
     goal(&mut m, Side::Home);
     goal(&mut m, Side::Home);
-    let rev = m.revision();
-    m.apply(Event::Finish, rev).unwrap();
+    apply(&mut m, Event::Finish).unwrap();
     assert_eq!(m.progress().outcome, Some(Outcome::Draw));
-    m.apply(Event::Undo, m.revision()).unwrap();
+    apply(&mut m, Event::Undo).unwrap();
     assert_eq!(m.progress().outcome, None);
-    m.apply(Event::Undo, m.revision()).unwrap();
+    apply(&mut m, Event::Undo).unwrap();
     assert_eq!(m.progress().scores[0], (1, 0));
-    m.apply(Event::Undo, m.revision()).unwrap();
-    assert_eq!(
-        m.apply(Event::Undo, m.revision()),
-        Err(CommandError::NothingToUndo)
-    );
+    apply(&mut m, Event::Undo).unwrap();
+    assert_eq!(apply(&mut m, Event::Undo), Err(CommandError::NothingToUndo));
 }
 
 #[test]
@@ -94,8 +88,7 @@ fn stale_revision_is_rejected() {
 
 fn next_game(m: &mut TableMatch) {
     let unit = m.next_game().expect("a next game");
-    let rev = m.revision();
-    m.apply(Event::Select { unit }, rev).unwrap();
+    apply(m, Event::Select { unit }).unwrap();
 }
 
 #[test]
@@ -122,9 +115,8 @@ fn the_operator_moves_on_to_the_next_game() {
     let sb = m.scoreboard();
     assert!(sb.unit.game_over);
     assert_eq!((sb.home.game_sets, sb.away.game_sets), (Some(1), Some(1)));
-    let rev = m.revision();
     assert_eq!(
-        m.apply(Event::Goal { side: Side::Home }, rev),
+        apply(&mut m, Event::Goal { side: Side::Home }),
         Err(CommandError::GameOver)
     );
     assert_eq!(m.next_game(), Some(2));
@@ -181,7 +173,7 @@ fn select_jumps_to_unit_in_sets_only() {
     goal(&mut m, Side::Away);
     assert_eq!(m.progress().scores[2], (0, 1));
     assert_eq!(
-        m.apply(Event::Select { unit: 9 }, m.revision()),
+        apply(&mut m, Event::Select { unit: 9 }),
         Err(CommandError::NoSuchUnit(9))
     );
 
@@ -236,8 +228,7 @@ fn persists_and_restores() {
 }
 
 fn correct(m: &mut TableMatch, home: u16, away: u16) -> Result<(), CommandError> {
-    let rev = m.revision();
-    m.apply(Event::Correct { home, away }, rev)
+    apply(m, Event::Correct { home, away })
 }
 
 #[test]
@@ -265,15 +256,11 @@ fn a_set_entered_by_hand_starts_the_next_at_zero() {
     assert_eq!((sb.home.game_sets, sb.away.game_sets), (Some(1), Some(0)));
     assert_eq!((sb.home.match_points, sb.away.match_points), (1, 0));
 
-    let rev = m.revision();
-    m.apply(Event::CorrectSets { home: 1, away: 1 }, rev)
-        .unwrap();
+    apply(&mut m, Event::CorrectSets { home: 1, away: 1 }).unwrap();
     assert_eq!(m.scoreboard().away.game_sets, Some(1));
 
-    let rev = m.revision();
-    m.apply(Event::Undo, rev).unwrap();
-    let rev = m.revision();
-    m.apply(Event::Undo, rev).unwrap();
+    apply(&mut m, Event::Undo).unwrap();
+    apply(&mut m, Event::Undo).unwrap();
     let sb = m.scoreboard();
     assert_eq!(
         (sb.home.score, sb.away.score),
@@ -288,12 +275,10 @@ fn finish_decides_by_sets() {
     let mut m = frei(MatchFormat::Sets {}, false);
     won(&mut m, Side::Away);
     goal(&mut m, Side::Home);
-    let rev = m.revision();
-    m.apply(Event::Finish, rev).unwrap();
+    apply(&mut m, Event::Finish).unwrap();
     assert_eq!(m.scoreboard().outcome, Some(Outcome::Away));
-    let rev = m.revision();
     assert_eq!(
-        m.apply(Event::SetWon { side: Side::Home }, rev),
+        apply(&mut m, Event::SetWon { side: Side::Home }),
         Err(CommandError::Finished)
     );
 }
@@ -436,8 +421,7 @@ fn race_target_changes_and_replays() {
 }
 
 fn timeout(m: &mut TableMatch, side: Side) -> Result<(), CommandError> {
-    let rev = m.revision();
-    m.apply(Event::Timeout { side }, rev)
+    apply(m, Event::Timeout { side })
 }
 
 fn timeouts(m: &TableMatch) -> (u16, u16) {
@@ -460,19 +444,15 @@ fn timeouts_count_per_set_and_undo() {
     timeout(&mut m, Side::Away).unwrap();
     assert_eq!(timeouts(&m), (0, 1));
 
-    let rev = m.revision();
-    m.apply(Event::Undo, rev).unwrap();
-    let rev = m.revision();
-    m.apply(Event::Undo, rev).unwrap();
+    apply(&mut m, Event::Undo).unwrap();
+    apply(&mut m, Event::Undo).unwrap();
     assert_eq!(
         timeouts(&m),
         (2, 1),
         "undoing the set brings its timeouts back"
     );
 
-    let rev = m.revision();
-    m.apply(Event::CorrectTimeouts { home: 1, away: 1 }, rev)
-        .unwrap();
+    apply(&mut m, Event::CorrectTimeouts { home: 1, away: 1 }).unwrap();
     assert_eq!(timeouts(&m), (1, 1));
 }
 
@@ -489,8 +469,7 @@ fn timeouts_start_again_in_the_next_set_of_a_league_game() {
 #[test]
 fn no_timeouts_after_the_match() {
     let mut m = frei(MatchFormat::Sets {}, false);
-    let rev = m.revision();
-    m.apply(Event::Finish, rev).unwrap();
+    apply(&mut m, Event::Finish).unwrap();
     assert_eq!(timeout(&mut m, Side::Home), Err(CommandError::Finished));
 }
 

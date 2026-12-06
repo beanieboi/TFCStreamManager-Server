@@ -218,18 +218,26 @@ mod tests {
             .collect()
     }
 
-    fn at_noon(log: &MatchLog) -> DateTime<Local> {
-        let t = Local.with_ymd_and_hms(2026, 12, 6, 12, 0, 0).unwrap();
-        *log.now.lock().unwrap() = Some(t);
-        t
+    fn noon() -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, 6, 12, 0, 0).unwrap()
+    }
+
+    fn at_noon(log: &MatchLog) {
+        *log.now.lock().unwrap() = Some(noon());
+    }
+
+    /// A log at a fixed time in a new folder, and the file it writes to.
+    fn log_at_noon(name: &str) -> (TempDir, MatchLog, PathBuf) {
+        let tmp = TempDir::new(name);
+        let dir = tmp.join("log");
+        let log = MatchLog::new(dir.clone());
+        at_noon(&log);
+        (tmp, log, dir.join("matches-2026-12-06.jsonl"))
     }
 
     #[test]
     fn logs_calls_and_changes_only() {
-        let tmp = TempDir::new("match-log-changes");
-        let dir = tmp.join("log");
-        let log = MatchLog::new(dir.clone());
-        let t = at_noon(&log);
+        let (_tmp, log, file) = log_at_noon("match-log-changes");
 
         let mut table_match = sample_match();
         log.called(&table_match, &table_match.scoreboard());
@@ -240,12 +248,12 @@ mod tests {
         log.changed(&table_match, &table_match.scoreboard());
         log.cleared();
 
-        let got = lines(&dir.join("matches-2026-12-06.jsonl"));
+        let got = lines(&file);
         let events: Vec<_> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
         assert_eq!(events, ["called", "score", "cleared"]);
         assert_eq!(
             got[0]["time"],
-            t.to_rfc3339_opts(SecondsFormat::Millis, false)
+            noon().to_rfc3339_opts(SecondsFormat::Millis, false)
         );
         assert_eq!(got[1]["goals"], json!([0, 1]));
         assert_eq!(got[2]["goals"], json!([0, 1]), "cleared: the last state");
@@ -253,10 +261,7 @@ mod tests {
 
     #[test]
     fn every_line_is_complete() {
-        let tmp = TempDir::new("match-log-complete");
-        let dir = tmp.join("log");
-        let log = MatchLog::new(dir.clone());
-        at_noon(&log);
+        let (_tmp, log, file) = log_at_noon("match-log-complete");
 
         let mut table_match = sample_match();
         log.called(&table_match, &table_match.scoreboard());
@@ -265,7 +270,7 @@ mod tests {
             .unwrap();
         log.changed(&table_match, &table_match.scoreboard());
 
-        let got = lines(&dir.join("matches-2026-12-06.jsonl"));
+        let got = lines(&file);
         let keys = |l: &Value| {
             let mut k: Vec<_> = l.as_object().unwrap().keys().cloned().collect();
             k.sort();
@@ -280,10 +285,7 @@ mod tests {
 
     #[test]
     fn names_entered_later_are_logged_as_setup() {
-        let tmp = TempDir::new("match-log-setup");
-        let dir = tmp.join("log");
-        let log = MatchLog::new(dir.clone());
-        at_noon(&log);
+        let (_tmp, log, file) = log_at_noon("match-log-setup");
 
         let mut table_match = sample_match();
         log.called(&table_match, &table_match.scoreboard());
@@ -292,7 +294,7 @@ mod tests {
             .unwrap();
         log.changed(&table_match, &table_match.scoreboard());
 
-        let got = lines(&dir.join("matches-2026-12-06.jsonl"));
+        let got = lines(&file);
         let events: Vec<_> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
         assert_eq!(events, ["called", "setup"]);
         assert_eq!(got[1]["home"], "Blau");
@@ -344,13 +346,17 @@ mod tests {
         assert_eq!(got[3]["goals"], json!([2, 0]));
     }
 
+    /// streamcutter groups the lines of one match by this key.
     #[test]
-    fn match_keys() {
-        let k = Competition::Kickertool {
-            tournament_id: "t".into(),
-            table_id: "x".into(),
-            match_id: "m".into(),
+    fn match_keys_name_the_match_not_the_table() {
+        use crate::competition::test_support::kickertool;
+        assert_eq!(match_key(&kickertool()), "kickertool:t:m");
+        assert_eq!(match_key(&Competition::Manual), "manual");
+        let mtfv = Competition::Mtfv {
+            veranstaltung_id: 7,
+            begegnung_id: 42,
+            teamspiel_ids: vec![1, 2],
         };
-        assert_eq!(match_key(&k), "kickertool:t:m");
+        assert_eq!(match_key(&mtfv), "mtfv:7:42");
     }
 }

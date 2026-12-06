@@ -468,20 +468,16 @@ mod tests {
 
     #[test]
     fn match_origin_by_tournament_and_table() {
-        let c = Competition::Kickertool {
-            tournament_id: "t1".into(),
-            table_id: "c1".into(),
-            match_id: "m1".into(),
-        };
-        assert!(is_kickertool_table(&c, "t1", "c1"));
-        assert!(!is_kickertool_table(&c, "t1", "c2"));
-        assert!(!is_kickertool_table(&c, "t2", "c1"));
-        assert!(is_kickertool_tournament(&c, "t1"));
+        let c = crate::competition::test_support::kickertool();
+        assert!(is_kickertool_table(&c, "t", "c"));
+        assert!(!is_kickertool_table(&c, "t", "c2"));
+        assert!(!is_kickertool_table(&c, "t2", "c"));
+        assert!(is_kickertool_tournament(&c, "t"));
         assert!(!is_kickertool_tournament(&c, "t2"));
-        assert!(!is_kickertool_tournament(&Competition::Manual, "t1"));
-        assert!(is_kickertool_match(&c, "t1", "m1"));
-        assert!(!is_kickertool_match(&c, "t1", "m2"));
-        assert!(!is_kickertool_match(&c, "t2", "m1"));
-        assert!(!is_kickertool_match(&Competition::Manual, "t1", "m1"));
+        assert!(!is_kickertool_tournament(&Competition::Manual, "t"));
+        assert!(is_kickertool_match(&c, "t", "m"));
+        assert!(!is_kickertool_match(&c, "t", "m2"));
+        assert!(!is_kickertool_match(&c, "t2", "m"));
+        assert!(!is_kickertool_match(&Competition::Manual, "t", "m"));
     }
 }

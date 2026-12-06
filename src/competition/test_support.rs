@@ -1,7 +1,9 @@
 //! Matches and moves shared by the tests of several modules.
 
 use super::parse_modus;
-use super::{Competition, Event, Format, Labels, MatchFormat, Player, Side, TableMatch, Team};
+use super::{
+    CommandError, Competition, Event, Format, Labels, MatchFormat, Player, Side, TableMatch, Team,
+};
 
 /// The MTFV Landesliga: a race of seven games.
 pub const LANDESLIGA: &str = "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5";
@@ -49,9 +51,14 @@ pub fn sample_match() -> TableMatch {
     .unwrap()
 }
 
-pub fn goal(m: &mut TableMatch, side: Side) {
+/// Applies `event` at the current revision.
+pub fn apply(m: &mut TableMatch, event: Event) -> Result<(), CommandError> {
     let rev = m.revision();
-    m.apply(Event::Goal { side }, rev).unwrap();
+    m.apply(event, rev)
+}
+
+pub fn goal(m: &mut TableMatch, side: Side) {
+    apply(m, Event::Goal { side }).unwrap();
 }
 
 /// Plays one unit so that it ends exactly at (home, away): the side that
@@ -92,6 +99,14 @@ pub fn with_modus(format: Format, modus: &str) -> TableMatch {
 
 /// `side` wins the current set, entered by hand.
 pub fn won(m: &mut TableMatch, side: Side) {
-    let rev = m.revision();
-    m.apply(Event::SetWon { side }, rev).unwrap();
+    apply(m, Event::SetWon { side }).unwrap();
+}
+
+/// A Kickertool match id: tournament `t`, table `c`, match `m`.
+pub fn kickertool() -> Competition {
+    Competition::Kickertool {
+        tournament_id: "t".into(),
+        table_id: "c".into(),
+        match_id: "m".into(),
+    }
 }

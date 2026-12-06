@@ -93,7 +93,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deserialize_from_api_json() {
+    fn reads_the_api_field_names() {
         let json = r#"{
             "id": "abc",
             "name": "Test Tournament",

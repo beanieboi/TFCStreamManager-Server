@@ -95,19 +95,33 @@ pub fn json_request(
         .unwrap()
 }
 
-/// Sends `request` and returns the status with the body as JSON (`null`
-/// when it is none).
-pub async fn send(
+/// Sends `request` and returns the status with the body as text.
+pub async fn send_text(
     app: &axum::Router,
     request: axum::http::Request<axum::body::Body>,
-) -> (axum::http::StatusCode, serde_json::Value) {
+) -> (axum::http::StatusCode, String) {
     use tower::ServiceExt;
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// A page or file: GET `uri`, the body as text.
+pub async fn get_text(app: &axum::Router, uri: &str) -> (axum::http::StatusCode, String) {
+    send_text(app, json_request("GET", uri, None)).await
+}
+
+/// Sends `request` and returns the status with the body as JSON (`null`
+/// when it is none).
+pub async fn send(
+    app: &axum::Router,
+    request: axum::http::Request<axum::body::Body>,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    let (status, text) = send_text(app, request).await;
+    (status, serde_json::from_str(&text).unwrap_or_default())
 }
 
 /// [`send`] of a [`json_request`].

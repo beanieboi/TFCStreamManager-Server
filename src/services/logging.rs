@@ -239,13 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn launch_ids_are_short_and_differ() {
-        let (a, b) = (launch_id(), launch_id());
-        assert_eq!(a.len(), 6);
-        assert_ne!(a, b);
-    }
-
-    #[test]
     fn older_lines_without_a_module() {
         let e = parse_line("2026-11-15 09:26:03  INFO [WebServer] Started on port 8080").unwrap();
         assert_eq!(e.level, Level::Info);

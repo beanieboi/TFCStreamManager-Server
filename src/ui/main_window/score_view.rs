@@ -184,20 +184,13 @@ pub(super) fn games_text(games: &[(String, usize)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::competition::test_support::{LANDESLIGA, frei, goal, with_modus, won};
-    use crate::competition::{Competition, Event, MatchFormat, Side, TableMatch};
+    use crate::competition::test_support::{
+        LANDESLIGA, apply, frei, goal, kickertool, with_modus, won,
+    };
+    use crate::competition::{Event, MatchFormat, Side, TableMatch};
 
     fn view(m: &TableMatch) -> ScoreView {
         ScoreView::of(&m.scoreboard(), &Translations::fixture())
-    }
-
-    fn kickertool(mut m: TableMatch) -> TableMatch {
-        m.competition = Competition::Kickertool {
-            tournament_id: "t".into(),
-            table_id: "c".into(),
-            match_id: "m".into(),
-        };
-        m
     }
 
     #[test]
@@ -217,7 +210,8 @@ mod tests {
 
     #[test]
     fn a_kickertool_match_shows_its_teams_and_the_winner() {
-        let mut m = kickertool(frei(MatchFormat::Sets {}, false));
+        let mut m = frei(MatchFormat::Sets {}, false);
+        m.competition = kickertool();
         m.labels.tournament = "Cup".into();
         m.labels.table = "Tisch 1".into();
         let v = view(&m);
@@ -227,8 +221,7 @@ mod tests {
         assert_eq!(frei_kind(&m.scoreboard()), None);
 
         won(&mut m, Side::Away);
-        let rev = m.revision();
-        m.apply(Event::Finish, rev).unwrap();
+        apply(&mut m, Event::Finish).unwrap();
         let v = view(&m);
         assert_eq!(v.title.lines().last(), Some("Beendet, Sieg B"));
         assert!(
@@ -279,8 +272,7 @@ mod tests {
         assert_eq!(v.game_key, first_game, "still the same game");
 
         let unit = m.next_game().unwrap();
-        let rev = m.revision();
-        m.apply(Event::Select { unit }, rev).unwrap();
+        apply(&mut m, Event::Select { unit }).unwrap();
         assert_ne!(
             view(&m).game_key,
             first_game,

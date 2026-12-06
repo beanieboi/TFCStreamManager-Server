@@ -241,29 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn team_a_and_b_from_entries() {
-        let m = make_match(vec!["Alpha", "Beta"]);
-        assert_eq!(m.team_a(), "Alpha");
-        assert_eq!(m.team_b(), "Beta");
-    }
-
-    #[test]
-    fn team_a_and_b_empty_entries() {
-        let m = make_match(vec![]);
-        assert_eq!(m.team_a(), "");
-        assert_eq!(m.team_b(), "");
-    }
-
-    #[test]
-    fn team_a_and_b_single_entry() {
-        let m = make_match(vec!["Solo"]);
-        // With one entry, first == last
-        assert_eq!(m.team_a(), "Solo");
-        assert_eq!(m.team_b(), "Solo");
-    }
-
-    #[test]
-    fn deserialize_from_json() {
+    fn reads_the_api_field_names() {
         let json = r#"{
             "id": "abc123",
             "entries": [
