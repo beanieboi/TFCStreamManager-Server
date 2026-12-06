@@ -699,4 +699,86 @@ mod tests {
         assert!(stage(&archive, &config).is_err());
         assert!(!has_pending(&config));
     }
+
+    /// A backup with a valid manifest and `entry`, written as raw tar
+    /// headers: the tar crate refuses to write such paths itself.
+    fn archive_with(root: &Path, entry: tar::Header) -> PathBuf {
+        let archive = root.join("evil.tar.gz");
+        let mut tar = tar::Builder::new(GzEncoder::new(
+            File::create(&archive).unwrap(),
+            Compression::default(),
+        ));
+        let manifest = format!("{MAGIC}\ncreated=x\nhome=/h\n\n");
+        let mut header = tar::Header::new_gnu();
+        header.set_size(manifest.len() as u64);
+        header.set_cksum();
+        tar.append_data(&mut header, MANIFEST, manifest.as_bytes())
+            .unwrap();
+        tar.append(&entry, &b"evil"[..]).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+        archive
+    }
+
+    fn header(path: &str, kind: tar::EntryType) -> tar::Header {
+        let mut header = tar::Header::new_old();
+        header.as_old_mut().name[..path.len()].copy_from_slice(path.as_bytes());
+        header.set_entry_type(kind);
+        header.set_mode(0o644);
+        header.set_size(if kind.is_file() { 4 } else { 0 });
+        header.set_cksum();
+        header
+    }
+
+    #[test]
+    fn a_restore_refuses_entries_outside_its_folder() {
+        let mut symlink = header("link", tar::EntryType::Symlink);
+        symlink.set_link_name("/etc").unwrap();
+        symlink.set_cksum();
+        let cases = [
+            ("..", header("../evil", tar::EntryType::Regular)),
+            ("absolute", header("/tmp/tfc-evil", tar::EntryType::Regular)),
+            ("symlink", symlink),
+        ];
+        for (what, entry) in cases {
+            let root = TempDir::new("evil-backup");
+            let config = root.join("config");
+            fs::create_dir_all(&config).unwrap();
+            let archive = archive_with(&root, entry);
+            assert!(stage(&archive, &config).is_err(), "{what}");
+            assert!(!has_pending(&config), "{what}");
+            assert!(!config.join("evil").exists(), "{what}");
+            assert!(!config.join("restore-pending.tmp").exists(), "{what}");
+        }
+    }
+
+    #[test]
+    fn only_paths_inside_the_old_home_move() {
+        let remap = Remap::new(Path::new("/Users/ben"), Path::new("/home/tfc"));
+        let path = |p: &str| remap.path(Path::new(p));
+        assert_eq!(
+            path("/Users/ben/Videos/a.mp4"),
+            Path::new("/home/tfc/Videos/a.mp4")
+        );
+        assert_eq!(
+            path("/Users/benjamin/a.mp4"),
+            Path::new("/Users/benjamin/a.mp4")
+        );
+        assert_eq!(
+            path("/Volumes/Media/a.mp4"),
+            Path::new("/Volumes/Media/a.mp4")
+        );
+
+        let root = TempDir::new("remap-text");
+        let from = root.join("scenes.json");
+        write(
+            &from,
+            r#"{"a": "/Users/ben/logo.png", "b": "/Users/benjamin/logo.png"}"#,
+        );
+        let to = root.join("out/scenes.json");
+        remap.copy(&from, &to).unwrap();
+        assert_eq!(
+            fs::read_to_string(&to).unwrap(),
+            r#"{"a": "/home/tfc/logo.png", "b": "/Users/benjamin/logo.png"}"#
+        );
+    }
 }

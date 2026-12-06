@@ -63,13 +63,26 @@ struct Inner {
 }
 
 impl MatchStore {
-    /// Restores the match persisted at `path`, if any. Matches and
-    /// score changes go to `log`, if given.
+    /// Restores the match persisted at `path`, if any. An unreadable file
+    /// is moved aside to `<path>.unreadable`, so the next match does not
+    /// overwrite it. Matches and score changes go to `log`, if given.
     pub fn open(path: PathBuf, log: Option<MatchLog>) -> Self {
         let table_match = match std::fs::read_to_string(&path) {
-            Ok(json) => serde_json::from_str::<TableMatch>(&json)
-                .inspect_err(|e| tracing::warn!("Ignoring unreadable {}: {}", path.display(), e))
-                .ok(),
+            Ok(json) => match serde_json::from_str::<TableMatch>(&json) {
+                Ok(table_match) => Some(table_match),
+                Err(e) => {
+                    let aside = unreadable_path(&path);
+                    tracing::warn!(
+                        "Unreadable {} ({e}), moved to {}",
+                        path.display(),
+                        aside.display()
+                    );
+                    if let Err(e) = std::fs::rename(&path, &aside) {
+                        tracing::warn!("Failed to move it: {e}");
+                    }
+                    None
+                }
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => {
                 tracing::warn!("Failed to read {}: {}", path.display(), e);
@@ -297,6 +310,13 @@ fn persist(path: &PathBuf, table_match: &Option<TableMatch>) -> std::io::Result<
     std::fs::rename(tmp, path)
 }
 
+/// Where an unreadable match file is kept.
+fn unreadable_path(path: &std::path::Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".unreadable");
+    PathBuf::from(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,5 +388,21 @@ mod tests {
         restored.replace(None).await;
         assert!(!path.exists());
         assert!(MatchStore::open(path, None).scoreboard().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_match_is_kept_aside() {
+        let dir = crate::test_support::TempDir::new("store-unreadable");
+        let path = dir.join("table_match.json");
+        std::fs::write(&path, "{ torn").unwrap();
+
+        let store = MatchStore::open(path.clone(), None);
+        assert!(store.scoreboard().is_none());
+        store.replace(Some(sample_match())).await;
+        assert_eq!(
+            std::fs::read_to_string(unreadable_path(&path)).unwrap(),
+            "{ torn",
+            "not overwritten by the next match"
+        );
     }
 }
