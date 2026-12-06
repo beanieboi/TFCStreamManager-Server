@@ -219,14 +219,6 @@ fn is_kickertool_match(competition: &Competition, tournament: &str, id: &str) ->
     )
 }
 
-/// Whether a match came from this Kickertool tournament.
-pub fn is_kickertool_tournament(competition: &Competition, tournament: &str) -> bool {
-    matches!(
-        competition,
-        Competition::Kickertool { tournament_id, .. } if tournament_id == tournament
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,14 +459,11 @@ mod tests {
     }
 
     #[test]
-    fn match_origin_by_tournament_and_table() {
+    fn match_origin_by_table_and_match() {
         let c = crate::competition::test_support::kickertool();
         assert!(is_kickertool_table(&c, "t", "c"));
         assert!(!is_kickertool_table(&c, "t", "c2"));
         assert!(!is_kickertool_table(&c, "t2", "c"));
-        assert!(is_kickertool_tournament(&c, "t"));
-        assert!(!is_kickertool_tournament(&c, "t2"));
-        assert!(!is_kickertool_tournament(&Competition::Manual, "t"));
         assert!(is_kickertool_match(&c, "t", "m"));
         assert!(!is_kickertool_match(&c, "t", "m2"));
         assert!(!is_kickertool_match(&c, "t2", "m"));

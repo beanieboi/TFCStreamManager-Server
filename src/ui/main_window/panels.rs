@@ -5,21 +5,20 @@ use gtk4::{
 };
 
 use super::{
-    CompetitionButtons, CounterRows, FreiControls, HeaderControls, KickertoolControls, MainWindow,
-    MtfvControls, RaceControls, ScorePanel,
+    CompetitionButtons, CounterRows, EditControls, FreiControls, HeaderControls,
+    KickertoolControls, MainWindow, MtfvControls, NextPanel, RaceControls, ScorePanel,
 };
 use crate::competition::Side;
 
 impl MainWindow {
-    /// The only toolbar: competition on the left, server and app actions on
-    /// the right. The status label in between
-    /// only shows server errors.
-    pub(super) fn build_header(competition_box: &GtkBox) -> (GtkBox, HeaderControls) {
+    /// The only toolbar: server and app actions on the right. The status
+    /// label on the left only shows server errors.
+    pub(super) fn build_header() -> (GtkBox, HeaderControls) {
         let header_box = GtkBox::new(Orientation::Horizontal, 8);
 
         let status_label = Label::new(None);
         status_label.set_hexpand(true);
-        status_label.set_xalign(1.0);
+        status_label.set_xalign(0.0);
         status_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
 
         let overlay_button = Button::with_label("Overlay anzeigen");
@@ -31,7 +30,6 @@ impl MainWindow {
         let settings_button = Button::with_label("Einstellungen");
         let debug_button = Button::with_label("Debug");
 
-        header_box.append(competition_box);
         header_box.append(&status_label);
         header_box.append(&retry_button);
         header_box.append(&overlay_button);
@@ -95,25 +93,80 @@ impl MainWindow {
         (content_stack, kickertool, mtfv, frei)
     }
 
-    fn build_kickertool_panel() -> (GtkBox, KickertoolControls) {
-        let panel = GtkBox::new(Orientation::Vertical, 8);
-        panel.set_margin_top(8);
+    /// "Nächstes Spiel": the competition buttons in its heading, the setup
+    /// of the chosen one, and what its action would replace. Collapsible,
+    /// to give the match on the table the room while it runs.
+    pub(super) fn build_next_section(
+        competition_box: &GtkBox,
+        content_stack: &Stack,
+    ) -> (GtkBox, NextPanel) {
+        let section = GtkBox::new(Orientation::Vertical, 8);
+        let header = GtkBox::new(Orientation::Horizontal, 12);
+        header.append(&section_heading("Nächstes Spiel"));
+        header.append(competition_box);
+        let spacer = GtkBox::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        header.append(&spacer);
+        let collapse = ToggleButton::with_label("Einklappen");
+        header.append(&collapse);
+        section.append(&header);
 
-        let (tournament_box, tournament_combo) = Self::build_labeled_combo("Turnier:");
-        panel.append(&tournament_box);
+        let content = GtkBox::new(Orientation::Vertical, 8);
+        content.append(content_stack);
+        let replaces = Label::new(None);
+        replaces.set_xalign(0.0);
+        replaces.set_wrap(true);
+        replaces.add_css_class("dim-label");
+        content.append(&replaces);
+        let error = Label::new(None);
+        error.set_xalign(0.0);
+        error.set_wrap(true);
+        error.add_css_class("error");
+        content.append(&error);
+        let revealer = gtk4::Revealer::builder()
+            .reveal_child(true)
+            .child(&content)
+            .build();
+        section.append(&revealer);
+        collapse.connect_toggled(move |button| {
+            let collapsed = button.is_active();
+            revealer.set_reveal_child(!collapsed);
+            button.set_label(if collapsed {
+                "Ausklappen"
+            } else {
+                "Einklappen"
+            });
+        });
 
-        let (table_box, table_combo) = Self::build_labeled_combo("Tisch:");
-        panel.append(&table_box);
+        (section, NextPanel { replaces, error })
+    }
 
-        let refresh_button = Button::with_label("Turniere aktualisieren");
-        panel.append(&refresh_button);
+    fn build_kickertool_panel() -> (Grid, KickertoolControls) {
+        let grid = setup_grid();
+        row_label(&grid, "Turnier:", 0);
+        let tournament_combo = ComboBoxText::new();
+        let refresh_button = reload_button("Turniere von Kickertool neu laden");
+        grid.attach(&with_button(&tournament_combo, &refresh_button), 1, 0, 1, 1);
+
+        row_label(&grid, "Tisch:", 1);
+        let table_combo = ComboBoxText::new();
+        table_combo.set_hexpand(true);
+        grid.attach(&table_combo, 1, 1, 1, 1);
+
+        let follow_button = Button::with_label("Tisch folgen");
+        follow_button.set_sensitive(false);
+        follow_button.set_tooltip_text(Some(
+            "Das jeweils aktuelle Spiel dieses Tisches kommt auf den Tisch",
+        ));
+        grid.attach(&action_row(&[&follow_button]), 1, 2, 1, 1);
 
         (
-            panel,
+            grid,
             KickertoolControls {
                 tournament_combo,
                 table_combo,
                 refresh_button,
+                follow_button,
             },
         )
     }
@@ -122,25 +175,13 @@ impl MainWindow {
     /// A grid, so labels, dropdowns and buttons line up: the buttons share
     /// a column (same width), the format info sits under the dropdowns.
     fn build_mtfv_panel() -> (Grid, MtfvControls) {
-        let grid = Grid::builder()
-            .row_spacing(8)
-            .column_spacing(8)
-            .margin_top(8)
-            .build();
-        let row_label = |text: &str, row: i32| {
-            let label = Label::new(Some(text));
-            label.set_width_chars(12);
-            label.set_xalign(0.0);
-            grid.attach(&label, 0, row, 1, 1);
-        };
+        let grid = setup_grid();
+        let row_label = |text: &str, row: i32| row_label(&grid, text, row);
 
         row_label("Liga:", 0);
         let league_combo = ComboBoxText::new();
-        league_combo.set_hexpand(true);
-        grid.attach(&league_combo, 1, 0, 1, 1);
-        let reload_button = Button::with_label("Aktualisieren");
-        reload_button.set_tooltip_text(Some("Saisonübersicht von mtfv.de neu laden"));
-        grid.attach(&reload_button, 2, 0, 1, 1);
+        let reload_button = reload_button("Saisonübersicht von mtfv.de neu laden");
+        grid.attach(&with_button(&league_combo, &reload_button), 1, 0, 1, 1);
 
         // Under the league: its games (set league), or the race settings
         // for the day (race league). One of the two is shown.
@@ -160,7 +201,8 @@ impl MainWindow {
         grid.attach(&fixture_combo, 1, 3, 1, 1);
         let load_button = Button::with_label("Auf den Tisch");
         load_button.set_sensitive(false);
-        grid.attach(&load_button, 2, 3, 1, 1);
+        load_button.set_tooltip_text(Some("Diese Begegnung als neues Spiel auf den Tisch"));
+        grid.attach(&action_row(&[&load_button]), 1, 4, 1, 1);
 
         (
             grid,
@@ -179,18 +221,8 @@ impl MainWindow {
     /// fields: team names for a race; the players of Einzel and Doppel are
     /// entered below, with the score.
     fn build_frei_panel() -> (Grid, FreiControls) {
-        let grid = Grid::builder()
-            .row_spacing(8)
-            .column_spacing(8)
-            .margin_top(8)
-            .build();
-        let row_label = |text: &str, row: i32| {
-            let label = Label::new(Some(text));
-            label.set_width_chars(12);
-            label.set_xalign(0.0);
-            grid.attach(&label, 0, row, 1, 1);
-            label
-        };
+        let grid = setup_grid();
+        let row_label = |text: &str, row: i32| row_label(&grid, text, row);
 
         row_label("Art:", 0);
         let kinds = GtkBox::new(Orientation::Horizontal, 0);
@@ -233,19 +265,9 @@ impl MainWindow {
         grid.attach(&race_settings.games_label, 0, 7, 1, 1);
         grid.attach(&race_settings.games, 1, 7, 2, 1);
 
-        let buttons = GtkBox::new(Orientation::Horizontal, 8);
-        buttons.set_halign(gtk4::Align::End);
-        buttons.set_margin_top(4);
         let apply_button = Button::with_label("Auf den Tisch");
-        apply_button.set_tooltip_text(Some(
-            "Diese Angaben auf den Tisch. Läuft dort ein Frei-Spiel derselben Art, \
-             bleibt der Stand; sonst beginnt ein neues Spiel.",
-        ));
-        let new_button = Button::with_label("Neustart");
-        new_button.set_tooltip_text(Some("Ein neues Spiel auf den Tisch, Stand 0:0"));
-        buttons.append(&apply_button);
-        buttons.append(&new_button);
-        grid.attach(&buttons, 1, 8, 2, 1);
+        apply_button.set_tooltip_text(Some("Ein neues Spiel mit diesen Angaben auf den Tisch"));
+        grid.attach(&action_row(&[&apply_button]), 1, 8, 2, 1);
 
         (
             grid,
@@ -262,28 +284,37 @@ impl MainWindow {
                 team_b,
                 race_settings,
                 apply_button,
-                new_button,
             },
         )
     }
 
-    /// The live score of the match on the table, for every competition.
+    /// "Auf dem Tisch": the match on the table, for every competition.
     pub(super) fn build_score_panel() -> (GtkBox, ScorePanel) {
         let panel = GtkBox::new(Orientation::Vertical, 8);
+
+        let header = GtkBox::new(Orientation::Horizontal, 12);
+        header.append(&section_heading("Auf dem Tisch"));
+        let source = Label::new(None);
+        source.set_hexpand(true);
+        source.set_xalign(0.0);
+        source.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        source.add_css_class("dim-label");
+        header.append(&source);
+        let edit_button = ToggleButton::with_label("Bearbeiten");
+        edit_button.set_tooltip_text(Some("Turnier, Runde, Gruppe und Teamnamen ändern"));
+        header.append(&edit_button);
+        panel.append(&header);
 
         let title = Label::new(None);
         title.set_xalign(0.0);
         title.set_wrap(true);
         panel.append(&title);
 
-        let grid = Grid::builder().row_spacing(8).column_spacing(8).build();
-        let row_label = |text: &str, row: i32| {
-            let label = Label::new(Some(text));
-            label.set_width_chars(12);
-            label.set_xalign(0.0);
-            grid.attach(&label, 0, row, 1, 1);
-        };
+        let edit = build_edit_controls();
+        edit.container.set_visible(false);
+        panel.append(&edit.container);
 
+        let grid = Grid::builder().row_spacing(8).column_spacing(8).build();
         let home_team = Label::new(None);
         let away_team = Label::new(None);
         for (column, label) in [(1, &home_team), (2, &away_team)] {
@@ -292,31 +323,20 @@ impl MainWindow {
             grid.attach(label, column, 0, 1, 1);
         }
 
-        row_label("Spieler:", 1);
+        row_label(&grid, "Spieler:", 1);
         let home_players = Entry::builder().placeholder_text("Name / Name").build();
         let away_players = Entry::builder().placeholder_text("Name / Name").build();
-        grid.attach(&home_players, 1, 1, 1, 1);
-        grid.attach(&away_players, 2, 1, 1, 1);
-        let players_button = Button::with_label("Auf den Tisch");
-        grid.attach(&players_button, 3, 1, 1, 1);
+        for (column, entry) in [(1, &home_players), (2, &away_players)] {
+            entry.set_tooltip_text(Some("Übernommen mit Enter oder beim Verlassen des Feldes"));
+            grid.attach(entry, column, 1, 1, 1);
+        }
 
         let goals = counter_rows(&grid, 2, "Tore:");
-        // Seitenwechsel: only the overlay shows the sides exchanged; this
-        // panel keeps Heim left and Gast right.
-        let swap_sides_button = gtk4::ToggleButton::with_label("Seitenwechsel");
-        swap_sides_button.set_tooltip_text(Some(
-            "Tauscht die Seiten nur im Overlay; hier bleibt alles wie es ist",
-        ));
-        grid.attach(&swap_sides_button, 3, 2, 1, 1);
         let sets = counter_rows(&grid, 3, "Sätze:");
         sets.add_button(Side::Home)
             .set_tooltip_text(Some("Satz für Heim, der nächste beginnt bei 0:0"));
         sets.add_button(Side::Away)
             .set_tooltip_text(Some("Satz für Gast, der nächste beginnt bei 0:0"));
-        // MTFV set leagues: after the game's sets, the operator moves on.
-        let next_game_button = Button::with_label("Nächstes Spiel");
-        next_game_button.set_visible(false);
-        grid.attach(&next_game_button, 3, 3, 1, 1);
         let timeouts = counter_rows(&grid, 4, "Auszeiten:");
         timeouts
             .add_button(Side::Home)
@@ -326,22 +346,47 @@ impl MainWindow {
             .set_tooltip_text(Some("Auszeit für Gast (zählt je Satz)"));
         panel.append(&grid);
 
+        // Seitenwechsel: only the overlay shows the sides exchanged; this
+        // panel keeps Heim left and Gast right.
+        let swap_sides_button = ToggleButton::with_label("Seitenwechsel");
+        swap_sides_button.set_tooltip_text(Some(
+            "Tauscht die Seiten nur im Overlay; hier bleibt alles wie es ist",
+        ));
+        // MTFV set leagues: after the game's sets, the operator moves on.
+        let next_game_button = Button::with_label("Nächstes Spiel");
+        next_game_button.set_visible(false);
+        next_game_button.set_tooltip_text(Some("Weiter mit dem nächsten Spiel der Begegnung"));
+        let clear_button = Button::with_label("Tisch leeren");
+        clear_button.set_tooltip_text(Some("Das Spiel vom Tisch nehmen"));
+        let actions = GtkBox::new(Orientation::Horizontal, 8);
+        actions.append(&swap_sides_button);
+        actions.append(&next_game_button);
+        let spacer = GtkBox::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        actions.append(&spacer);
+        actions.append(&clear_button);
+        panel.append(&actions);
+
         let error = Label::new(None);
         error.set_xalign(0.0);
+        error.set_wrap(true);
         error.add_css_class("error");
         panel.append(&error);
 
         (
             panel,
             ScorePanel {
+                source,
+                edit_button,
+                edit,
                 title,
                 home_team,
                 away_team,
                 home_players,
                 away_players,
-                players_button,
                 next_game_button,
                 swap_sides_button,
+                clear_button,
                 goals,
                 sets,
                 timeouts,
@@ -351,18 +396,103 @@ impl MainWindow {
             },
         )
     }
+}
 
-    fn build_labeled_combo(label_text: &str) -> (GtkBox, ComboBoxText) {
-        let row = GtkBox::new(Orientation::Horizontal, 8);
-        let label = Label::new(Some(label_text));
-        label.set_width_chars(12);
-        label.set_xalign(0.0);
-        let combo = ComboBoxText::new();
-        combo.set_hexpand(true);
-        row.append(&label);
-        row.append(&combo);
-        (row, combo)
+/// Labels and team names of the match on the table, behind "Bearbeiten".
+fn build_edit_controls() -> EditControls {
+    let container = setup_grid();
+    // Two fields per row: labels in columns 0 and 2.
+    let entry = |text: &str, row: i32, column: i32| {
+        if column == 1 {
+            row_label(&container, text, row);
+        } else {
+            let label = Label::new(Some(text));
+            label.set_xalign(0.0);
+            container.attach(&label, column - 1, row, 1, 1);
+        }
+        let entry = Entry::new();
+        entry.set_hexpand(true);
+        container.attach(&entry, column, row, 1, 1);
+        entry
+    };
+    let tournament = entry("Turnier:", 0, 1);
+    let round = entry("Runde:", 0, 3);
+    let group = entry("Gruppe:", 1, 1);
+    let discipline = entry("Disziplin:", 1, 3);
+    let table = entry("Tisch:", 2, 1);
+    let teams_label = row_label(&container, "Teams:", 3);
+    let [home, away] = [Entry::new(), Entry::new()];
+    for (column, entry, placeholder) in [(1, &home, "Team Heim"), (3, &away, "Team Gast")] {
+        entry.set_placeholder_text(Some(placeholder));
+        container.attach(entry, column, 3, 1, 1);
     }
+    let apply_button = Button::with_label("Übernehmen");
+    let cancel_button = Button::with_label("Abbrechen");
+    container.attach(&action_row(&[&cancel_button, &apply_button]), 1, 4, 3, 1);
+    EditControls {
+        container,
+        tournament,
+        discipline,
+        round,
+        group,
+        table,
+        teams_label,
+        home,
+        away,
+        apply_button,
+        cancel_button,
+    }
+}
+
+/// A section's title, as "Tracker".
+pub(super) fn section_heading(text: &str) -> Label {
+    let label = Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.add_css_class("heading");
+    label
+}
+
+/// The grid of a form: labels in column 0, fields from column 1.
+fn setup_grid() -> Grid {
+    Grid::builder()
+        .row_spacing(8)
+        .column_spacing(8)
+        .margin_top(4)
+        .build()
+}
+
+fn row_label(grid: &Grid, text: &str, row: i32) -> Label {
+    let label = Label::new(Some(text));
+    label.set_width_chars(12);
+    label.set_xalign(0.0);
+    grid.attach(&label, 0, row, 1, 1);
+    label
+}
+
+/// A small ⟳ button next to the list it reloads.
+fn reload_button(tooltip: &str) -> Button {
+    let button = Button::with_label("⟳");
+    button.set_tooltip_text(Some(tooltip));
+    button
+}
+
+/// `combo` taking the width, `button` after it.
+fn with_button(combo: &ComboBoxText, button: &Button) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 8);
+    combo.set_hexpand(true);
+    row.append(combo);
+    row.append(button);
+    row
+}
+
+/// The action of a form, at its right edge.
+fn action_row(buttons: &[&Button]) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 8);
+    row.set_halign(gtk4::Align::End);
+    for button in buttons {
+        row.append(*button);
+    }
+    row
 }
 
 /// One grid row: the label, then per team `[−1] value [  +1  ]`, so label,

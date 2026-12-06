@@ -6,7 +6,7 @@ use gtk4::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::score_view::{frei_kind, games_text, segments_text};
+use super::score_view::{games_text, segments_text};
 use super::{
     CompetitionButtons, KickertoolControls, MainWindow, MtfvControls, RaceControls, ServerContext,
 };
@@ -53,15 +53,15 @@ impl MainWindow {
     }
 
     /// The competition is a setting. Choosing one does not replace the match
-    /// on the table; its setup panel does.
+    /// on the table; its setup panel does. Leaving Kickertool stops
+    /// following its table (ADR 0012).
     fn select_competition(context: &ServerContext, kind: CompetitionKind) {
         tracing::info!("Competition: {}", kind.key());
         if kind != CompetitionKind::Kickertool {
-            context
-                .runtime
-                .block_on(context.table_monitor.stop_monitoring());
+            Self::stop_following(context);
         }
         context.update_settings(|s| s.competition = Some(kind));
+        context.next.error.set_text("");
         Self::follow_overlay(context);
     }
 
@@ -186,15 +186,8 @@ impl MainWindow {
         )
     }
 
-    /// The kind of the Frei match on the table; `None` for another
-    /// competition.
-    fn frei_kind_on_table(context: &ServerContext) -> Option<FreiKind> {
-        frei_kind(&context.match_services.store.scoreboard()?)
-    }
-
-    /// "Neustart" puts a new Frei match on the table. "Auf den Tisch" does
-    /// the same unless a Frei match of the same kind is there: then only its
-    /// names change and the score stays.
+    /// "Auf den Tisch" puts a new Frei match on the table (ADR 0013); the
+    /// one there is changed with "Bearbeiten".
     pub(super) fn connect_frei_panel(context: Rc<ServerContext>) {
         let f = &context.frei;
         for button in [&f.singles, &f.doubles, &f.race] {
@@ -211,27 +204,10 @@ impl MainWindow {
         }
 
         let ctx = Rc::clone(&context);
-        context.frei.new_button.connect_clicked(move |_| {
+        context.frei.apply_button.connect_clicked(move |_| {
             let table_match = Self::frei_match(&ctx, Self::frei_kind(&ctx));
             ctx.runtime
                 .block_on(ctx.match_services.store.replace(Some(table_match)));
-        });
-
-        let ctx = Rc::clone(&context);
-        context.frei.apply_button.connect_clicked(move |_| {
-            let kind = Self::frei_kind(&ctx);
-            if Self::frei_kind_on_table(&ctx) != Some(kind) {
-                ctx.frei.new_button.emit_clicked();
-            } else {
-                let labels = Self::frei_labels(&ctx);
-                let (home, away) = Self::frei_teams(&ctx, kind).unzip();
-                Self::run_command(&ctx, |m, revision| {
-                    m.set_setup(Some(labels), home, away, revision)
-                });
-            }
-            // Everything on the form goes to the table: also the players
-            // typed in below.
-            Self::put_players_on_table(&ctx);
         });
 
         let kind = context.read_settings(|s| s.frei_kind);
@@ -290,11 +266,11 @@ impl MainWindow {
                         {
                             combo.set_active(Some(0));
                         }
-                        ctx2.score.error.set_text("");
+                        ctx2.next.error.set_text("");
                     }
                     Err(e) => {
                         tracing::warn!("MTFV season overview not loaded: {e:#}");
-                        ctx2.score.error.set_text(&format!("mtfv.de: {e:#}"));
+                        ctx2.next.error.set_text(&format!("mtfv.de: {e:#}"));
                     }
                 },
             );
@@ -376,12 +352,12 @@ impl MainWindow {
                     context
                         .runtime
                         .block_on(context.match_services.store.replace(Some(table_match)));
-                    context.score.error.set_text("");
+                    context.next.error.set_text("");
                 }
                 Err(e) => {
                     tracing::error!("MTFV Begegnung {begegnung_id} not loaded: {e}");
                     context
-                        .score
+                        .next
                         .error
                         .set_text(&format!("Begegnung nicht geladen: {e}"));
                 }

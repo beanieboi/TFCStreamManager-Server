@@ -37,10 +37,22 @@ pub(super) struct CompetitionButtons {
     manual: gtk4::ToggleButton,
 }
 
+#[derive(Clone)]
 pub(super) struct KickertoolControls {
     tournament_combo: gtk4::ComboBoxText,
     table_combo: gtk4::ComboBoxText,
     refresh_button: gtk4::Button,
+    /// "Tisch folgen", or "Nicht mehr folgen" for the table followed.
+    follow_button: gtk4::Button,
+}
+
+/// The Kickertool table being followed (ADR 0013).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Following {
+    tournament_id: String,
+    table_id: String,
+    /// "Tisch 1 · Ben Test OD"
+    label: String,
 }
 
 pub(super) struct MtfvControls {
@@ -79,8 +91,8 @@ pub(super) struct FreiControls {
     team_a: gtk4::Entry,
     team_b: gtk4::Entry,
     race_settings: RaceControls,
+    /// Always a new match (ADR 0013).
     apply_button: gtk4::Button,
-    new_button: gtk4::Button,
 }
 
 /// A value per side with +1 and -1: goals, sets or timeouts.
@@ -111,18 +123,39 @@ impl CounterRows {
     }
 }
 
-/// The live score of the match on the table, for every competition.
+/// The labels and team names of the match on the table, for every
+/// competition (ADR 0013).
+pub(super) struct EditControls {
+    container: gtk4::Grid,
+    tournament: gtk4::Entry,
+    discipline: gtk4::Entry,
+    round: gtk4::Entry,
+    group: gtk4::Entry,
+    table: gtk4::Entry,
+    teams_label: gtk4::Label,
+    home: gtk4::Entry,
+    away: gtk4::Entry,
+    apply_button: gtk4::Button,
+    cancel_button: gtk4::Button,
+}
+
+/// "Auf dem Tisch": the match on the table, for every competition.
 pub(super) struct ScorePanel {
+    /// Its competition, and the Kickertool table followed.
+    source: gtk4::Label,
+    edit_button: gtk4::ToggleButton,
+    edit: EditControls,
     title: gtk4::Label,
     home_team: gtk4::Label,
     away_team: gtk4::Label,
+    /// Taken over with Enter or when leaving the field.
     home_players: gtk4::Entry,
     away_players: gtk4::Entry,
-    players_button: gtk4::Button,
     /// MTFV set leagues: on to the next game once the current one is over.
     next_game_button: gtk4::Button,
     /// Seitenwechsel: exchanges the sides on the overlay only.
     swap_sides_button: gtk4::ToggleButton,
+    clear_button: gtk4::Button,
     goals: CounterRows,
     /// Entered by hand; disabled in a race and where sets are derived (MTFV).
     sets: CounterRows,
@@ -133,6 +166,13 @@ pub(super) struct ScorePanel {
     shown_game: RefCell<String>,
     /// The players last filled in, to tell typed names from shown ones.
     shown_players: RefCell<[String; 2]>,
+}
+
+/// "Nächstes Spiel": the competition and its setup.
+pub(super) struct NextPanel {
+    /// What the setup's action would replace.
+    replaces: gtk4::Label,
+    error: gtk4::Label,
 }
 
 pub(super) struct ServerContext {
@@ -153,6 +193,9 @@ pub(super) struct ServerContext {
     /// The MTFV panel's race settings, kept in step with Frei's.
     mtfv_race: RaceControls,
     score: ScorePanel,
+    next: NextPanel,
+    kickertool: KickertoolControls,
+    following: RefCell<Option<Following>>,
     table_monitor: TableMonitor,
 }
 
@@ -187,7 +230,7 @@ impl MainWindow {
             .application(app)
             .title("TFC StreamManager")
             .default_width(820)
-            .default_height(640)
+            .default_height(760)
             .build();
 
         Self { window }
@@ -228,20 +271,27 @@ impl MainWindow {
         main_box.set_margin_start(12);
         main_box.set_margin_end(12);
 
+        // ADR 0013: where the next match comes from first (chosen once at
+        // the start), then the match on the table, then the trackers.
         let (competition_box, competition_buttons) = Self::build_competition_buttons();
-        let (header_box, header) = Self::build_header(&competition_box);
+        let (header_box, header) = Self::build_header();
         let (content_stack, kickertool, mtfv, frei) = Self::build_content_stack();
         let (score_box, score) = Self::build_score_panel();
         let (tracker_box, tracker_panel) = Self::build_tracker_panel();
+        let (next_box, next) = Self::build_next_section(&competition_box, &content_stack);
 
         main_box.append(&header_box);
         main_box.append(&Separator::new(Orientation::Horizontal));
-        main_box.append(&content_stack);
+        main_box.append(&next_box);
         main_box.append(&Separator::new(Orientation::Horizontal));
         main_box.append(&score_box);
         main_box.append(&Separator::new(Orientation::Horizontal));
         main_box.append(&tracker_box);
-        window.set_child(Some(&main_box));
+        let scrolled = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .child(&main_box)
+            .build();
+        window.set_child(Some(&scrolled));
 
         let context = Rc::new(ServerContext {
             settings_service: Arc::clone(&settings_service),
@@ -258,7 +308,10 @@ impl MainWindow {
             frei,
             mtfv_race: mtfv.race.clone(),
             score,
-            table_monitor: table_monitor.clone(),
+            next,
+            kickertool: kickertool.clone(),
+            following: RefCell::new(None),
+            table_monitor,
         });
 
         Self::restart_server(&context);
@@ -284,19 +337,12 @@ impl MainWindow {
             Arc::clone(&runtime),
         );
         Self::connect_tournament_selection(
-            &kickertool,
             Rc::clone(&tournaments),
             Rc::clone(&tournament_tables),
             Rc::clone(&selected_tournament),
-            context.match_services.store.clone(),
-            Arc::clone(&runtime),
+            Rc::clone(&context),
         );
-        Self::connect_table_selection(
-            &kickertool,
-            Rc::clone(&selected_tournament),
-            table_monitor,
-            Arc::clone(&runtime),
-        );
+        Self::connect_follow_button(Rc::clone(&selected_tournament), Rc::clone(&context));
         Self::connect_competition_buttons(
             &competition_buttons,
             &content_stack,

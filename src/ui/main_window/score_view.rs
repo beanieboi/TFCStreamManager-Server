@@ -4,12 +4,17 @@
 
 use crate::competition::{CompetitionKind, Format, Outcome, Scoreboard, SideView};
 use crate::models::Translations;
-use crate::services::FreiKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ScoreView {
-    /// Competition and labels, the sides, and the format with the game.
+    /// "Kickertool", "MTFV" or "Frei".
+    pub source: &'static str,
+    /// The labels, the sides, and the format with the game; the lines that
+    /// have something.
     pub title: String,
+    /// One line: the competition, the sides and the goals, for what a new
+    /// match would replace.
+    pub summary: String,
     pub home_team: String,
     pub away_team: String,
     /// A Frei Einzel or Doppel has no teams: its players are the sides.
@@ -43,7 +48,16 @@ impl ScoreView {
             }
         };
         Self {
+            source: sb.competition.label(),
             title: title(sb, translations),
+            summary: format!(
+                "{} · {} – {} · {}:{}",
+                sb.competition.label(),
+                side(&sb.home, "Heim"),
+                side(&sb.away, "Gast"),
+                sb.home.score,
+                sb.away.score
+            ),
             home_team: name(&sb.home.team, "Heim"),
             away_team: name(&sb.away.team, "Gast"),
             teams_visible: !(sb.competition == CompetitionKind::Manual && !race),
@@ -71,7 +85,7 @@ impl ScoreView {
     }
 }
 
-/// Three lines: "Kickertool: Cup · Runde 1 · Doppel · Tisch 1", the sides
+/// Up to three lines: "Cup · Runde 1 · Doppel · Tisch 1", the sides
 /// ("A (Max / Moritz) – B"), and the format with the game and the outcome.
 fn title(sb: &Scoreboard, translations: &Translations) -> String {
     let labels = [
@@ -131,7 +145,11 @@ fn title(sb: &Scoreboard, translations: &Translations) -> String {
         .collect::<Vec<_>>()
         .join(" · ");
     let sides = format!("{} – {}", side(&sb.home, "Heim"), side(&sb.away, "Gast"));
-    format!("{}: {labels}\n{sides}\n{details}", sb.competition.label())
+    [labels, sides, details]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The team with its players, or whichever of the two there is.
@@ -148,16 +166,6 @@ fn side(side: &SideView, fallback: &str) -> String {
         (true, false) => players,
         (true, true) => fallback.to_owned(),
     }
-}
-
-/// The kind of a Frei match; `None` for another competition.
-pub(super) fn frei_kind(sb: &Scoreboard) -> Option<FreiKind> {
-    let kind = match sb.format {
-        Format::Race { .. } => FreiKind::Race,
-        _ if sb.unit.singles => FreiKind::Singles,
-        _ => FreiKind::Doubles,
-    };
-    (sb.competition == CompetitionKind::Manual).then_some(kind)
 }
 
 /// "→ 7 Segmente" for a race of 42 in sixes.
@@ -201,11 +209,11 @@ mod tests {
         assert!(!v.teams_visible, "the players are the sides");
         assert_eq!(v.home_team, "Heim", "no name yet");
         assert_eq!(v.players_placeholder, "Name, Vorname");
-        assert_eq!(v.title, "Frei: \nHeim – B\n");
+        assert_eq!(v.title, "Heim – B", "only the lines with something");
+        assert_eq!(v.source, "Frei");
         assert_eq!(v.sets, Some((0, 0)));
         assert!(v.running && v.sets_enabled);
         assert!(!v.next_game_visible);
-        assert_eq!(frei_kind(&m.scoreboard()), Some(FreiKind::Singles));
     }
 
     #[test]
@@ -217,13 +225,17 @@ mod tests {
         let v = view(&m);
         assert!(v.teams_visible);
         assert_eq!(v.players_placeholder, "Name / Name");
-        assert_eq!(v.title, "Kickertool: Cup · Tisch 1\nA – B\n");
-        assert_eq!(frei_kind(&m.scoreboard()), None);
+        assert_eq!(v.title, "Cup · Tisch 1\nA – B");
+        assert_eq!(v.source, "Kickertool");
 
         won(&mut m, Side::Away);
         apply(&mut m, Event::Finish).unwrap();
         let v = view(&m);
         assert_eq!(v.title.lines().last(), Some("Beendet, Sieg B"));
+        assert_eq!(
+            v.summary, "Kickertool · A – B · 0:0",
+            "goals of the current set"
+        );
         assert!(
             !v.running && !v.sets_enabled,
             "nothing to enter after the end"
@@ -244,7 +256,6 @@ mod tests {
         assert_eq!(v.sets, None);
         assert!(v.running && !v.sets_enabled);
         assert!(v.teams_visible, "a Frei race has teams");
-        assert_eq!(frei_kind(&m.scoreboard()), Some(FreiKind::Race));
     }
 
     #[test]
@@ -291,11 +302,11 @@ mod tests {
             rev,
         )
         .unwrap();
-        assert_eq!(view(&m).title.lines().nth(1), Some("A (Max / Moritz) – B"));
+        assert_eq!(view(&m).title, "A (Max / Moritz) – B");
         m.home = crate::competition::Team::named("Max / Moritz");
         assert_eq!(
-            view(&m).title.lines().nth(1),
-            Some("Max / Moritz – B"),
+            view(&m).title,
+            "Max / Moritz – B",
             "named after its players: once"
         );
     }

@@ -25,6 +25,6 @@ pub use overlays::{
 };
 pub use service_discovery::{ServerState, ServiceDiscovery};
 pub use settings::{FreiKind, Settings, SettingsService};
-pub use table_monitor::{TableMonitor, is_kickertool_tournament};
+pub use table_monitor::TableMonitor;
 pub use trackers::{TrackerStatus, Trackers};
 pub use web_server::WebServer;

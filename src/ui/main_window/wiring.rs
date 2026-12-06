@@ -8,12 +8,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 
-use super::{KickertoolControls, MainWindow, ServerContext};
-use crate::competition::Competition;
+use super::{Following, KickertoolControls, MainWindow, ServerContext};
 use crate::models::{Table, Tournament};
-use crate::services::{
-    ApiError, KickertoolApiService, MatchStore, TableMonitor, is_kickertool_tournament,
-};
+use crate::services::{ApiError, KickertoolApiService};
 use crate::ui::{DebugLog, SettingsDialog};
 
 impl MainWindow {
@@ -191,77 +188,123 @@ impl MainWindow {
         });
     }
 
+    /// Choosing a tournament fills its tables. Neither choice changes the
+    /// table; "Tisch folgen" does (ADR 0013).
     pub(super) fn connect_tournament_selection(
-        kickertool: &KickertoolControls,
         tournaments: Rc<RefCell<Vec<Tournament>>>,
         tournament_tables: Rc<RefCell<HashMap<String, Vec<Table>>>>,
         selected_tournament: Rc<RefCell<Option<Tournament>>>,
-        store: MatchStore,
-        runtime: Arc<Runtime>,
+        context: Rc<ServerContext>,
     ) {
-        let tournament_tables_clone = Rc::clone(&tournament_tables);
-        let tournaments_clone = Rc::clone(&tournaments);
-        let selected_tournament_clone = Rc::clone(&selected_tournament);
-        let table_combo_clone = kickertool.table_combo.clone();
-        kickertool.tournament_combo.connect_changed(move |combo| {
-            table_combo_clone.remove_all();
-
-            if let Some(id) = combo.active_id() {
-                let id_str = id.to_string();
-
-                // A Kickertool match from another tournament leaves the table.
-                // Refreshing the list (no tournament chosen) keeps it.
-                let foreign = runtime.block_on(store.current()).is_some_and(|m| {
-                    matches!(m.competition, Competition::Kickertool { .. })
-                        && !is_kickertool_tournament(&m.competition, &id_str)
+        let table_combo = context.kickertool.table_combo.clone();
+        let ctx = Rc::clone(&context);
+        context
+            .kickertool
+            .tournament_combo
+            .connect_changed(move |combo| {
+                table_combo.remove_all();
+                let tournament = combo.active_id().and_then(|id| {
+                    tournaments
+                        .borrow()
+                        .iter()
+                        .find(|t| t.id == id.as_str())
+                        .cloned()
                 });
-                if foreign {
-                    runtime.block_on(store.replace(None));
-                }
-
-                let tournaments = tournaments_clone.borrow();
-                if let Some(tournament) = tournaments.iter().find(|t| t.id == id_str) {
-                    *selected_tournament_clone.borrow_mut() = Some(tournament.clone());
-
-                    let tables = tournament_tables_clone.borrow();
-                    if let Some(tournament_tables) = tables.get(&id_str) {
-                        for table in tournament_tables {
-                            table_combo_clone.append(Some(&table.id), &table.to_string());
-                        }
+                if let Some(tournament) = &tournament
+                    && let Some(tables) = tournament_tables.borrow().get(&tournament.id)
+                {
+                    for table in tables {
+                        table_combo.append(Some(&table.id), &table.to_string());
                     }
                 }
-            } else {
-                *selected_tournament_clone.borrow_mut() = None;
-            }
-        });
+                *selected_tournament.borrow_mut() = tournament;
+                Self::refresh_follow_button(&ctx);
+            });
+        let ctx = Rc::clone(&context);
+        context
+            .kickertool
+            .table_combo
+            .connect_changed(move |_| Self::refresh_follow_button(&ctx));
     }
 
-    pub(super) fn connect_table_selection(
-        kickertool: &KickertoolControls,
+    /// "Tisch folgen" follows the chosen table; for the table followed it
+    /// reads "Nicht mehr folgen". Another table chosen meanwhile is followed
+    /// instead.
+    pub(super) fn connect_follow_button(
         selected_tournament: Rc<RefCell<Option<Tournament>>>,
-        table_monitor: TableMonitor,
-        runtime: Arc<Runtime>,
+        context: Rc<ServerContext>,
     ) {
-        let selected_tournament_clone = Rc::clone(&selected_tournament);
-        let table_monitor_clone = table_monitor.clone();
-        let rt = Arc::clone(&runtime);
-        kickertool.table_combo.connect_changed(move |combo| {
-            if let Some(id) = combo.active_id() {
-                let id_str = id.to_string();
-
-                let tournament_opt = selected_tournament_clone.borrow().clone();
-                if let Some(tournament) = tournament_opt {
-                    let monitor = table_monitor_clone.clone();
-                    rt.spawn(async move {
-                        monitor.start_monitoring(tournament, id_str).await;
-                    });
-                }
-            } else {
-                let monitor = table_monitor_clone.clone();
-                rt.spawn(async move {
-                    monitor.stop_monitoring().await;
-                });
+        let ctx = Rc::clone(&context);
+        context.kickertool.follow_button.connect_clicked(move |_| {
+            if Self::follows_selection(&ctx) {
+                Self::stop_following(&ctx);
+                return;
             }
+            let k = &ctx.kickertool;
+            let (Some(tournament), Some(table_id)) = (
+                selected_tournament.borrow().clone(),
+                k.table_combo.active_id(),
+            ) else {
+                return;
+            };
+            let following = Following {
+                tournament_id: tournament.id.clone(),
+                table_id: table_id.to_string(),
+                label: format!(
+                    "{} · {}",
+                    k.table_combo.active_text().unwrap_or_default(),
+                    tournament.name
+                ),
+            };
+            tracing::info!("Following Kickertool {}", following.label);
+            let monitor = ctx.table_monitor.clone();
+            let table_id = following.table_id.clone();
+            ctx.runtime.spawn(async move {
+                monitor.start_monitoring(tournament, table_id).await;
+            });
+            *ctx.following.borrow_mut() = Some(following);
+            Self::refresh_follow_button(&ctx);
+            Self::show_source(&ctx);
         });
+        Self::refresh_follow_button(&context);
+    }
+
+    /// Stops following a Kickertool table, if one is followed.
+    pub(super) fn stop_following(context: &ServerContext) {
+        if context.following.borrow_mut().take().is_none() {
+            return;
+        }
+        context
+            .runtime
+            .block_on(context.table_monitor.stop_monitoring());
+        Self::refresh_follow_button(context);
+        Self::show_source(context);
+    }
+
+    /// Whether the table followed is the one chosen, or none is chosen.
+    fn follows_selection(context: &ServerContext) -> bool {
+        let k = &context.kickertool;
+        let following = context.following.borrow();
+        let Some(f) = following.as_ref() else {
+            return false;
+        };
+        match (k.tournament_combo.active_id(), k.table_combo.active_id()) {
+            (Some(tournament), Some(table)) => {
+                f.tournament_id == tournament.as_str() && f.table_id == table.as_str()
+            }
+            _ => true,
+        }
+    }
+
+    fn refresh_follow_button(context: &ServerContext) {
+        let k = &context.kickertool;
+        let stop = Self::follows_selection(context);
+        k.follow_button.set_label(if stop {
+            "Nicht mehr folgen"
+        } else {
+            "Tisch folgen"
+        });
+        k.follow_button
+            .set_sensitive(stop || k.table_combo.active_id().is_some());
     }
 }
