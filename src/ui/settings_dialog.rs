@@ -6,7 +6,6 @@ use gtk4::{
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use crate::services::{Settings, SettingsService};
 
@@ -18,12 +17,25 @@ pub struct SettingsDialog {
     /// The overlay folder as chosen in the dialog.
     overlay_dir: Rc<RefCell<PathBuf>>,
     default_overlay_dir: PathBuf,
-    /// As loaded; fields the dialog does not show are kept.
-    settings: Settings,
+    /// The port as it was, kept when the one entered is invalid.
+    port: u16,
+}
+
+/// What the dialog sets.
+pub struct DialogResult {
+    pub api_key: String,
+    pub port: u16,
+    pub refresh_interval: u32,
+    /// `None` is the default folder.
+    pub overlay_dir: Option<PathBuf>,
 }
 
 impl SettingsDialog {
-    pub fn new(parent: &ApplicationWindow, settings_service: Arc<SettingsService>) -> Self {
+    pub fn new(
+        parent: &ApplicationWindow,
+        settings_service: &SettingsService,
+        settings: Settings,
+    ) -> Self {
         let dialog = Dialog::builder()
             .title("Einstellungen")
             .transient_for(parent)
@@ -40,8 +52,6 @@ impl SettingsDialog {
         content.set_margin_start(20);
         content.set_margin_end(20);
 
-        // Load current settings
-        let settings = settings_service.load();
         let api_key = settings_service.load_api_key().unwrap_or_default();
 
         // API Key
@@ -182,20 +192,20 @@ impl SettingsDialog {
             refresh_spin,
             overlay_dir,
             default_overlay_dir: settings_service.overlay_dir(&Settings::default()),
-            settings,
+            port: settings.port,
         }
     }
 
     pub fn run<F>(&self, callback: F)
     where
-        F: Fn(Option<(Settings, String)>) + 'static,
+        F: Fn(Option<DialogResult>) + 'static,
     {
         let api_key_entry = self.api_key_entry.clone();
         let port_entry = self.port_entry.clone();
         let refresh_spin = self.refresh_spin.clone();
         let overlay_dir = Rc::clone(&self.overlay_dir);
         let default_overlay_dir = self.default_overlay_dir.clone();
-        let loaded = self.settings.clone();
+        let current_port = self.port;
 
         self.dialog.connect_response(move |dialog, response| {
             let result = if response == ResponseType::Accept {
@@ -206,16 +216,14 @@ impl SettingsDialog {
                     .parse::<u16>()
                     .ok()
                     .filter(|p| *p >= 1024)
-                    .unwrap_or(loaded.port);
+                    .unwrap_or(current_port);
                 let dir = overlay_dir.borrow().clone();
-                let settings = Settings {
+                Some(DialogResult {
+                    api_key: api_key_entry.text().to_string(),
                     port,
                     refresh_interval: refresh_spin.value() as u32,
                     overlay_dir: (dir != default_overlay_dir).then_some(dir),
-                    ..loaded.clone()
-                };
-                let api_key = api_key_entry.text().to_string();
-                Some((settings, api_key))
+                })
             } else {
                 None
             };

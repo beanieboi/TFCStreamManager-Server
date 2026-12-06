@@ -13,14 +13,12 @@ impl MainWindow {
     pub(super) fn restart_server(context: &ServerContext) {
         Self::stop_server(context);
 
-        let port = context
-            .runtime
-            .block_on(async { context.settings.read().await.port });
+        let port = context.read_settings(|s| s.port);
         let mut server = WebServer::new(
             port,
             context.overlay.clone(),
             Arc::clone(&context.settings_service),
-            Arc::clone(&context.settings),
+            Arc::clone(&context.match_services.settings),
             context.match_services.clone(),
             Arc::clone(&context.runtime),
         );

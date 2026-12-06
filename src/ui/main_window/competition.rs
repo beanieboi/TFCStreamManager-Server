@@ -60,17 +60,12 @@ impl MainWindow {
                 .runtime
                 .block_on(context.table_monitor.stop_monitoring());
         }
-        context
-            .runtime
-            .block_on(async { context.settings.write().await.competition = Some(kind) });
-        Self::save_settings(context);
+        context.update_settings(|s| s.competition = Some(kind));
         Self::follow_overlay(context);
     }
 
     pub(super) fn restore_competition(buttons: &CompetitionButtons, context: &ServerContext) {
-        let kind = context
-            .runtime
-            .block_on(async { context.settings.read().await.competition });
+        let kind = context.read_settings(|s| s.competition);
         let button = match kind {
             Some(CompetitionKind::Kickertool) => &buttons.kickertool,
             Some(CompetitionKind::Mtfv) => &buttons.mtfv,
@@ -168,9 +163,7 @@ impl MainWindow {
         let (home, away) = Self::frei_teams(context, kind).unwrap_or_default();
         if kind == FreiKind::Race {
             // The games chosen for the day, one per segment (D1 D2 E1 …).
-            let kinds = context
-                .runtime
-                .block_on(async { context.settings.read().await.race_game_kinds() });
+            let kinds = context.read_settings(|s| s.race_game_kinds());
             if let Ok(table_match) = TableMatch::new(
                 Self::frei_labels(context),
                 Team::named(home.clone()),
@@ -217,9 +210,7 @@ impl MainWindow {
                 }
                 let kind = Self::frei_kind(&ctx);
                 Self::show_frei_kind(&ctx, kind);
-                ctx.runtime
-                    .block_on(async { ctx.settings.write().await.frei_kind = kind });
-                Self::save_settings(&ctx);
+                ctx.update_settings(|s| s.frei_kind = kind);
                 Self::follow_overlay(&ctx);
             });
         }
@@ -248,9 +239,7 @@ impl MainWindow {
             Self::put_players_on_table(&ctx);
         });
 
-        let kind = context
-            .runtime
-            .block_on(async { context.settings.read().await.frei_kind });
+        let kind = context.read_settings(|s| s.frei_kind);
         let button = match kind {
             FreiKind::Singles => &f.singles,
             FreiKind::Doubles => &f.doubles,
@@ -293,9 +282,7 @@ impl MainWindow {
                 async move { client.season().await },
                 move |result| match result {
                     Ok(loaded) => {
-                        let saved = ctx2
-                            .runtime
-                            .block_on(async { ctx2.settings.read().await.mtfv_league });
+                        let saved = ctx2.read_settings(|s| s.mtfv_league);
                         *leagues.borrow_mut() = loaded;
                         combo.remove_all();
                         for league in leagues.borrow().iter() {
@@ -335,9 +322,7 @@ impl MainWindow {
                 load_button.set_sensitive(false);
                 return;
             };
-            ctx.runtime
-                .block_on(async { ctx.settings.write().await.mtfv_league = Some(league.id()) });
-            Self::save_settings(&ctx);
+            ctx.update_settings(|s| s.mtfv_league = Some(league.id()));
 
             // A race league shows the race settings for the day and its
             // games from mtfv.de (read only); a set league its games.
@@ -421,12 +406,10 @@ impl MainWindow {
                 }
                 let target = race.target.value() as u16;
                 let segment = race.segment.value() as u16;
-                ctx.runtime.block_on(async {
-                    let mut settings = ctx.settings.write().await;
-                    settings.race_target = target;
-                    settings.race_segment = segment;
+                ctx.update_settings(|s| {
+                    s.race_target = target;
+                    s.race_segment = segment;
                 });
-                Self::save_settings(&ctx);
                 Self::refresh_race_controls(&ctx);
                 let race_on_table = ctx.match_services.store.scoreboard().is_some_and(|s| {
                     matches!(s.format, Format::Race { .. }) && s.competition != "kickertool"
@@ -459,9 +442,7 @@ impl MainWindow {
     fn fill_frei_games(context: &Rc<ServerContext>) {
         let race = &context.frei.race_settings;
         clear(&race.games);
-        let kinds = context
-            .runtime
-            .block_on(async { context.settings.read().await.race_game_kinds() });
+        let kinds = context.read_settings(|s| s.race_game_kinds());
         for (i, unit) in race_units(&kinds).iter().enumerate() {
             // Einzel is pressed in, Doppel out.
             let button = gtk4::ToggleButton::with_label(&unit.home.to_string());
@@ -476,9 +457,7 @@ impl MainWindow {
                     SlotKind::Singles => SlotKind::Doubles,
                 };
                 let letters = kinds_to_letters(&kinds);
-                ctx.runtime
-                    .block_on(async { ctx.settings.write().await.race_games = letters });
-                Self::save_settings(&ctx);
+                ctx.update_settings(|s| s.race_games = letters);
                 Self::fill_frei_games(&ctx);
             });
             race.games.append(&button);
@@ -518,10 +497,7 @@ impl ServerContext {
 
     /// Race target and goals per segment from the settings.
     pub(super) fn race_settings(&self) -> (u16, u16) {
-        self.runtime.block_on(async {
-            let settings = self.settings.read().await;
-            (settings.race_target, settings.race_segment)
-        })
+        self.read_settings(|s| (s.race_target, s.race_segment))
     }
 }
 

@@ -106,10 +106,7 @@ impl MainWindow {
             context.runtime.spawn(async move {
                 crate::services::trackers::take_readings(&trackers, &store).await;
             });
-            context.runtime.block_on(async {
-                context.settings.write().await.tracker_home_end = end.to_owned();
-            });
-            Self::save_settings(&context);
+            context.update_settings(|s| s.tracker_home_end = end.to_owned());
         });
         panel.show(&trackers.snapshot());
         glib::timeout_add_local(Duration::from_secs(1), move || {

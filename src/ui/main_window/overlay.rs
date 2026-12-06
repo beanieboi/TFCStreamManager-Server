@@ -11,8 +11,7 @@ impl MainWindow {
     fn overlay_source(context: &ServerContext) -> Option<String> {
         context.overlay.overlay_key().or_else(|| {
             context
-                .runtime
-                .block_on(async { context.settings.read().await.competition })
+                .read_settings(|s| s.competition)
                 .map(|c| c.key().to_owned())
         })
     }
@@ -71,9 +70,7 @@ impl MainWindow {
             button.set_tooltip_text(None);
             return;
         }
-        let port = context
-            .runtime
-            .block_on(async { context.settings.read().await.port });
+        let port = context.read_settings(|s| s.port);
         let url = Self::overlay_url(port);
         let selected = context.overlay.selected_template();
         let tooltip = match selected.and_then(|id| context.overlays.get(&id)) {
@@ -86,9 +83,7 @@ impl MainWindow {
     /// Disables the Frei fields the template for Frei has no placeholder
     /// for. They stay visible, so the layout does not jump.
     fn adapt_frei_form(context: &ServerContext, templates: &[crate::services::OverlayTemplate]) {
-        let kind = context
-            .runtime
-            .block_on(async { context.settings.read().await.frei_kind });
+        let kind = context.read_settings(|s| s.frei_kind);
         let Some(template) = select_overlay(templates, Some(kind.overlay_key())) else {
             return;
         };

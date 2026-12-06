@@ -49,31 +49,33 @@ impl MainWindow {
     ) {
         let parent = parent.clone();
         settings_button.connect_clicked(move |_| {
-            let dialog = SettingsDialog::new(&parent, Arc::clone(&context.settings_service));
+            let dialog = SettingsDialog::new(
+                &parent,
+                &context.settings_service,
+                context.read_settings(Clone::clone),
+            );
             let api = Arc::clone(&api_service);
             let context = Rc::clone(&context);
 
             dialog.run(move |result| {
-                let Some((new_settings, api_key)) = result else {
+                let Some(chosen) = result else {
                     return;
                 };
-                if let Err(e) = context.settings_service.save_api_key(&api_key) {
-                    tracing::error!("Failed to save API key: {}", e);
-                } else {
-                    tracing::info!("API key saved successfully");
+                match context.settings_service.save_api_key(&chosen.api_key) {
+                    Ok(()) => tracing::info!("API key saved successfully"),
+                    Err(e) => tracing::error!("Failed to save API key: {}", e),
                 }
+                context.runtime.block_on(api.update_api_key(chosen.api_key));
 
-                let (port_changed, settings) = context.runtime.block_on(async {
-                    let mut settings = context.settings.write().await;
-                    let changed = settings.port != new_settings.port;
-                    *settings = new_settings;
-                    api.update_api_key(api_key).await;
-                    (changed, settings.clone())
+                let port_changed = context.read_settings(|s| s.port != chosen.port);
+                context.update_settings(|s| {
+                    s.port = chosen.port;
+                    s.refresh_interval = chosen.refresh_interval;
+                    s.overlay_dir = chosen.overlay_dir;
                 });
-                Self::save_settings(&context);
                 // Possibly another overlay folder; open pages reload with
                 // its files.
-                context.settings_service.use_overlay_dir(&settings);
+                context.read_settings(|s| context.settings_service.use_overlay_dir(s));
                 Self::follow_overlay(&context);
                 if port_changed {
                     Self::restart_server(&context);
@@ -90,9 +92,7 @@ impl MainWindow {
     ) {
         let parent = parent.clone();
         overlay_button.connect_clicked(move |_| {
-            let port = context
-                .runtime
-                .block_on(async { context.settings.read().await.port });
+            let port = context.read_settings(|s| s.port);
             gtk4::show_uri(Some(&parent), &Self::overlay_url(port), 0);
         });
     }
@@ -263,14 +263,5 @@ impl MainWindow {
                 });
             }
         });
-    }
-
-    pub(super) fn save_settings(context: &ServerContext) {
-        let settings = context
-            .runtime
-            .block_on(async { context.settings.read().await.clone() });
-        if let Err(e) = context.settings_service.save(&settings) {
-            tracing::error!("Failed to save settings: {}", e);
-        }
     }
 }

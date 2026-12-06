@@ -136,7 +136,6 @@ pub(super) struct ScorePanel {
 
 pub(super) struct ServerContext {
     settings_service: Arc<SettingsService>,
-    settings: Arc<RwLock<Settings>>,
     overlay: OverlayFeed,
     match_services: MatchServices,
     web_server: Rc<RefCell<Option<WebServer>>>,
@@ -154,6 +153,27 @@ pub(super) struct ServerContext {
     mtfv_race: RaceControls,
     score: ScorePanel,
     table_monitor: TableMonitor,
+}
+
+impl ServerContext {
+    /// Reads from the settings.
+    fn read_settings<T>(&self, f: impl FnOnce(&Settings) -> T) -> T {
+        let settings = &self.match_services.settings;
+        self.runtime.block_on(async { f(&*settings.read().await) })
+    }
+
+    /// Changes the settings and saves them.
+    fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
+        let settings = &self.match_services.settings;
+        let saved = self.runtime.block_on(async {
+            let mut settings = settings.write().await;
+            f(&mut settings);
+            settings.clone()
+        });
+        if let Err(e) = self.settings_service.save(&saved) {
+            tracing::error!("Failed to save settings: {}", e);
+        }
+    }
 }
 
 pub struct MainWindow {
@@ -220,7 +240,6 @@ impl MainWindow {
 
         let context = Rc::new(ServerContext {
             settings_service: Arc::clone(&settings_service),
-            settings: Arc::clone(&settings),
             overlay,
             match_services,
             web_server: Rc::new(RefCell::new(None)),
