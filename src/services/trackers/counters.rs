@@ -100,7 +100,8 @@ pub(super) async fn apply_counters(store: &MatchStore, steady: Steady) {
 
 /// After the home end changed: every online phone's latest reading (goals,
 /// sets, timeouts) goes to the team it counts for now, at once, instead of
-/// waiting for the counters to change. Refusals are only logged.
+/// waiting for the counters to change. A team counted by two phones takes
+/// neither. Refusals are only logged.
 pub async fn take_readings(trackers: &Trackers, store: &MatchStore) {
     let readings: Vec<(Side, Reading)> = trackers
         .snapshot()
@@ -112,11 +113,11 @@ pub async fn take_readings(trackers: &Trackers, store: &MatchStore) {
         return;
     }
     let value = |side: Side, get: fn(&Reading) -> Option<u32>| {
-        readings
-            .iter()
-            .find(|(s, _)| *s == side)
-            .and_then(|(_, r)| get(r))
-            .and_then(|v| u16::try_from(v).ok())
+        let mut counting = readings.iter().filter(|(s, _)| *s == side);
+        match (counting.next(), counting.next()) {
+            (Some((_, r)), None) => get(r).and_then(|v| u16::try_from(v).ok()),
+            _ => None,
+        }
     };
     let pair = |get: fn(&Reading) -> Option<u32>| (value(Side::Home, get), value(Side::Away, get));
     let wanted = Wanted {

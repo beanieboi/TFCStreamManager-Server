@@ -271,3 +271,41 @@ async fn switching_the_home_end_takes_the_readings_at_once() {
     take_readings(&trackers, &store).await;
     assert_eq!(counters(), (1, 3, 0, 1));
 }
+
+#[tokio::test]
+async fn a_team_counted_by_two_phones_takes_neither() {
+    use crate::competition::test_support::sample_match;
+    let store = MatchStore::in_memory();
+    store.replace(Some(sample_match())).await;
+    let app = router(Trackers::default(), store.clone());
+    let home =
+        |id: &str, goals: u32| json!({ "id": id, "side": "home", "reading": { "goals": goals } });
+    let goals = || store.scoreboard().unwrap().home.score;
+
+    post(&app, home("a", 2)).await;
+    post(&app, home("a", 2)).await;
+    assert_eq!(goals(), 2, "one phone counts");
+
+    post(&app, home("b", 5)).await;
+    post(&app, home("b", 5)).await;
+    post(&app, home("a", 3)).await;
+    post(&app, home("a", 3)).await;
+    assert_eq!(goals(), 2, "two phones: neither");
+}
+
+#[tokio::test]
+async fn readings_skip_a_team_counted_by_two_phones() {
+    use crate::competition::test_support::sample_match;
+    let store = MatchStore::in_memory();
+    store.replace(Some(sample_match())).await;
+    let trackers = Trackers::default();
+    let app = router(trackers.clone(), MatchStore::in_memory());
+    let phone = |id: &str, end: &str, goals: u32| json!({ "id": id, "table_end": end, "side": "home", "reading": { "goals": goals } });
+    post(&app, phone("a", "A", 3)).await;
+    post(&app, phone("b", "A", 1)).await;
+    post(&app, phone("c", "B", 2)).await;
+
+    take_readings(&trackers, &store).await;
+    let sb = store.scoreboard().unwrap();
+    assert_eq!((sb.home.score, sb.away.score), (0, 2));
+}

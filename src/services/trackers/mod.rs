@@ -134,9 +134,22 @@ impl Trackers {
             ),
             Some(_) => {}
         }
-        let steady = self
-            .counts_for(&report)
+        let side = self.counts_for(&report);
+        // Two phones counting one team would overwrite each other's
+        // counters: neither counts until one of them is set up again.
+        let shared = side.is_some_and(|side| {
+            phones.iter().any(|(id, (other, seen))| {
+                *id != report.id
+                    && now.duration_since(*seen) <= OFFLINE_AFTER
+                    && self.counts_for(other) == Some(side)
+            })
+        });
+        let steady = side
+            .filter(|_| !shared)
             .and_then(|side| steady(phones.get(&report.id).map(|(r, _)| r), &report, side));
+        if shared {
+            tracing::debug!("Tracker {}: another phone counts the same team", report.id);
+        }
         phones.insert(report.id.clone(), (report, now));
         steady
     }
