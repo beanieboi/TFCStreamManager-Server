@@ -9,22 +9,56 @@ use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
 use tokio::time::{Duration, interval};
 
-use super::{KickertoolApiService, MatchStore, Settings};
+use super::{MatchStore, Settings};
 use crate::competition::{Competition, MatchFormat};
 use crate::models::{Match, Table, Tournament, TournamentDetails, Translations};
 
-#[derive(Clone)]
-pub struct TableMonitor {
-    api_service: Arc<KickertoolApiService>,
+/// What the poll reads from Kickertool. [`super::KickertoolApiService`] in
+/// the app, a fake in the tests.
+pub trait KickertoolSource: Send + Sync + 'static {
+    /// A table (court) with the id of its current match.
+    fn table(
+        &self,
+        tournament: &str,
+        table: &str,
+    ) -> impl Future<Output = anyhow::Result<Table>> + Send;
+
+    fn match_data(
+        &self,
+        tournament: &str,
+        id: &str,
+    ) -> impl Future<Output = anyhow::Result<Match>> + Send;
+
+    /// The tournament with its match configurations.
+    fn details(
+        &self,
+        tournament: &str,
+    ) -> impl Future<Output = anyhow::Result<TournamentDetails>> + Send;
+}
+
+pub struct TableMonitor<A = super::KickertoolApiService> {
+    api_service: Arc<A>,
     store: MatchStore,
     settings: Arc<RwLock<Settings>>,
     translations_path: PathBuf,
     task_handle: Arc<Mutex<Option<AbortHandle>>>,
 }
 
-impl TableMonitor {
+impl<A> Clone for TableMonitor<A> {
+    fn clone(&self) -> Self {
+        Self {
+            api_service: Arc::clone(&self.api_service),
+            store: self.store.clone(),
+            settings: Arc::clone(&self.settings),
+            translations_path: self.translations_path.clone(),
+            task_handle: Arc::clone(&self.task_handle),
+        }
+    }
+}
+
+impl<A: KickertoolSource> TableMonitor<A> {
     pub fn new(
-        api_service: Arc<KickertoolApiService>,
+        api_service: Arc<A>,
         store: MatchStore,
         settings: Arc<RwLock<Settings>>,
         translations_path: PathBuf,
@@ -92,24 +126,19 @@ impl TableMonitor {
     }
 }
 
-struct Poll {
-    api: Arc<KickertoolApiService>,
+/// One table of one tournament, polled.
+struct Poll<A> {
+    api: Arc<A>,
     store: MatchStore,
     tournament: Tournament,
     table_id: String,
     translations: Translations,
 }
 
-impl Poll {
+impl<A: KickertoolSource> Poll<A> {
     async fn run(&self, last_match: &mut Option<String>) -> anyhow::Result<()> {
         let tournament = &self.tournament;
-        let table: Table = self
-            .api
-            .get(&format!(
-                "tournaments/{}/courts/{}",
-                tournament.id, self.table_id
-            ))
-            .await?;
+        let table = self.api.table(&tournament.id, &self.table_id).await?;
 
         // A free table keeps its own last match on air, with its final score.
         // A match from another table or tournament goes.
@@ -139,13 +168,7 @@ impl Poll {
             return Ok(());
         }
 
-        let match_data: Match = self
-            .api
-            .get(&format!(
-                "tournaments/{}/matches/{}",
-                tournament.id, match_id
-            ))
-            .await?;
+        let match_data = self.api.match_data(&tournament.id, &match_id).await?;
         tracing::info!(
             "New match on the table: {} vs {}",
             match_data.team_a(),
@@ -164,8 +187,7 @@ impl Poll {
     /// Sets needed to win in the match's group. Only the overlay footer needs
     /// it, so a failed request does not hold the match back.
     async fn sets_to_win(&self, group_id: &str) -> Option<u16> {
-        let endpoint = format!("tournaments/{}", self.tournament.id);
-        match self.api.get::<TournamentDetails>(&endpoint).await {
+        match self.api.details(&self.tournament.id).await {
             Ok(details) => {
                 let sets = details.sets_to_win(group_id);
                 tracing::info!("Sets to win for group {group_id:?}: {sets:?}");
@@ -208,6 +230,241 @@ pub fn is_kickertool_tournament(competition: &Competition, tournament: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::competition::test_support::sample_match;
+    use crate::competition::{Event, Side};
+    use anyhow::Context;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Tournament "t" with table "c1": its current match, the matches by id,
+    /// and the details, which fail when there are none.
+    #[derive(Default)]
+    struct FakeKickertool {
+        current: Mutex<Option<String>>,
+        down: std::sync::atomic::AtomicBool,
+        matches: Mutex<std::collections::HashMap<String, Match>>,
+        details: Option<serde_json::Value>,
+        match_requests: AtomicUsize,
+    }
+
+    impl FakeKickertool {
+        fn add_match(&self, id: &str, home: &str, away: &str) {
+            let m = serde_json::from_value(json!({
+                "id": id,
+                "groupId": "g",
+                "roundName": "Round 1",
+                "entries": [
+                    {"name": home, "entries": [{"name": "Max"}, {"name": "Moritz"}]},
+                    {"name": away, "entries": [{"name": "Ann"}, {"name": "Bea"}]}
+                ]
+            }))
+            .unwrap();
+            self.matches.lock().unwrap().insert(id.into(), m);
+        }
+
+        fn call(&self, id: Option<&str>) {
+            *self.current.lock().unwrap() = id.map(Into::into);
+        }
+    }
+
+    impl KickertoolSource for FakeKickertool {
+        async fn table(&self, tournament: &str, table: &str) -> anyhow::Result<Table> {
+            assert_eq!((tournament, table), ("t", "c1"));
+            anyhow::ensure!(!self.down.load(Ordering::SeqCst), "offline");
+            Ok(Table {
+                id: "c1".into(),
+                number: 1,
+                name: "Tisch 1".into(),
+                current_match_id: self.current.lock().unwrap().clone(),
+            })
+        }
+
+        async fn match_data(&self, _: &str, id: &str) -> anyhow::Result<Match> {
+            self.match_requests.fetch_add(1, Ordering::SeqCst);
+            let m = self.matches.lock().unwrap().get(id).cloned();
+            m.ok_or_else(|| anyhow::anyhow!("no match {id}"))
+        }
+
+        async fn details(&self, _: &str) -> anyhow::Result<TournamentDetails> {
+            let details = self.details.clone().context("forbidden")?;
+            Ok(serde_json::from_value(details)?)
+        }
+    }
+
+    fn poll(api: FakeKickertool) -> (Poll<FakeKickertool>, MatchStore) {
+        let store = MatchStore::in_memory();
+        let poll = Poll {
+            api: Arc::new(api),
+            store: store.clone(),
+            tournament: serde_json::from_value(json!({"id": "t", "name": "Cup"})).unwrap(),
+            table_id: "c1".into(),
+            translations: Translations::fixture(),
+        };
+        (poll, store)
+    }
+
+    fn best_of_three() -> serde_json::Value {
+        json!({"disciplines": [{"stages": [{"groups": [
+            {"id": "g", "options": {"matchConfigurations": [{"numSets": 2}]}}
+        ]}]}]})
+    }
+
+    fn tournament_and_teams(sb: &crate::competition::Scoreboard) -> (String, String, String) {
+        (
+            sb.labels.tournament.clone(),
+            sb.home.team.clone(),
+            sb.away.team.clone(),
+        )
+    }
+
+    #[tokio::test]
+    async fn the_called_match_goes_on_the_table() {
+        let api = FakeKickertool {
+            details: Some(best_of_three()),
+            ..Default::default()
+        };
+        api.add_match("m1", "Blau", "Rot");
+        api.call(Some("m1"));
+        let (poll, store) = poll(api);
+
+        poll.run(&mut None).await.unwrap();
+        let m = store.current().await.unwrap();
+        assert!(is_kickertool_match(&m.competition, "t", "m1"));
+        assert!(is_kickertool_table(&m.competition, "t", "c1"));
+        assert_eq!(m.sets_to_win, Some(2));
+        let sb = store.scoreboard().unwrap();
+        assert_eq!(
+            tournament_and_teams(&sb),
+            ("Cup".into(), "Blau".into(), "Rot".into())
+        );
+        assert_eq!(sb.labels.table, "Tisch 1");
+        assert_eq!(sb.labels.round, "R1", "translated");
+        let names: Vec<_> = sb.home.players.iter().map(|p| p.display_name()).collect();
+        assert_eq!(names, ["Max", "Moritz"]);
+    }
+
+    #[tokio::test]
+    async fn entered_scores_survive_the_next_polls() {
+        let api = FakeKickertool::default();
+        api.add_match("m1", "Blau", "Rot");
+        api.call(Some("m1"));
+        let (poll, store) = poll(api);
+        let mut last = None;
+        poll.run(&mut last).await.unwrap();
+        store
+            .apply(Event::Goal { side: Side::Home }, 0)
+            .await
+            .unwrap();
+
+        poll.run(&mut last).await.unwrap();
+        assert_eq!(store.scoreboard().unwrap().home.score, 1);
+        assert_eq!(
+            poll.api.match_requests.load(Ordering::SeqCst),
+            1,
+            "not fetched again"
+        );
+    }
+
+    #[tokio::test]
+    async fn after_a_restart_the_match_on_the_table_keeps_its_score() {
+        let api = FakeKickertool::default();
+        api.add_match("m1", "Blau", "Rot");
+        api.call(Some("m1"));
+        let (poll, store) = poll(api);
+        poll.run(&mut None).await.unwrap();
+        store
+            .apply(Event::Goal { side: Side::Away }, 0)
+            .await
+            .unwrap();
+
+        // A new monitor: it has not seen the match yet.
+        let mut last = None;
+        poll.run(&mut last).await.unwrap();
+        assert_eq!(store.scoreboard().unwrap().away.score, 1);
+        assert_eq!(last.as_deref(), Some("m1"));
+        assert_eq!(poll.api.match_requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn the_next_match_replaces_the_last() {
+        let api = FakeKickertool::default();
+        api.add_match("m1", "Blau", "Rot");
+        api.add_match("m2", "Grün", "Gelb");
+        api.call(Some("m1"));
+        let (poll, store) = poll(api);
+        let mut last = None;
+        poll.run(&mut last).await.unwrap();
+        store
+            .apply(Event::Goal { side: Side::Home }, 0)
+            .await
+            .unwrap();
+
+        poll.api.call(Some("m2"));
+        poll.run(&mut last).await.unwrap();
+        let sb = store.scoreboard().unwrap();
+        assert_eq!(sb.home.team, "Grün");
+        assert_eq!(sb.home.score, 0);
+    }
+
+    #[tokio::test]
+    async fn a_free_table_keeps_its_last_match_with_the_final_score() {
+        let api = FakeKickertool::default();
+        api.add_match("m1", "Blau", "Rot");
+        api.call(Some("m1"));
+        let (poll, store) = poll(api);
+        let mut last = None;
+        poll.run(&mut last).await.unwrap();
+        store
+            .apply(Event::Goal { side: Side::Home }, 0)
+            .await
+            .unwrap();
+
+        poll.api.call(None);
+        poll.run(&mut last).await.unwrap();
+        let sb = store.scoreboard().unwrap();
+        assert_eq!((sb.home.team.as_str(), sb.home.score), ("Blau", 1));
+    }
+
+    #[tokio::test]
+    async fn a_free_table_clears_a_match_from_elsewhere() {
+        let (poll, store) = poll(FakeKickertool::default());
+        store.replace(Some(sample_match())).await;
+        poll.run(&mut None).await.unwrap();
+        assert!(store.scoreboard().is_none());
+    }
+
+    #[tokio::test]
+    async fn without_the_match_configuration_the_match_still_goes_on() {
+        let api = FakeKickertool::default();
+        api.add_match("m1", "Blau", "Rot");
+        api.call(Some("m1"));
+        let (poll, store) = poll(api);
+        poll.run(&mut None).await.unwrap();
+        assert_eq!(store.scoreboard().unwrap().home.team, "Blau");
+        assert_eq!(store.current().await.unwrap().sets_to_win, None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_poll_changes_nothing_and_is_retried() {
+        let api = FakeKickertool::default();
+        api.add_match("m1", "Blau", "Rot");
+        api.call(Some("m1"));
+        api.down.store(true, Ordering::SeqCst);
+        let (poll, store) = poll(api);
+        store.replace(Some(sample_match())).await;
+        let mut last = None;
+
+        assert!(poll.run(&mut last).await.is_err());
+        assert_eq!(
+            store.scoreboard().unwrap().home.team,
+            sample_match().home.name
+        );
+        assert_eq!(last, None);
+
+        poll.api.down.store(false, Ordering::SeqCst);
+        poll.run(&mut last).await.unwrap();
+        assert_eq!(store.scoreboard().unwrap().home.team, "Blau");
+    }
 
     #[test]
     fn match_origin_by_tournament_and_table() {

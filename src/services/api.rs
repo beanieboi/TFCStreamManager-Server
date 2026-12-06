@@ -5,7 +5,8 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use super::SettingsService;
-use crate::models::{PaginatedResponse, Table, Tournament};
+use super::table_monitor::KickertoolSource;
+use crate::models::{Match, PaginatedResponse, Table, Tournament, TournamentDetails};
 
 const BASE_URL: &str = "https://api.tournament.io/v1/public/";
 const VALID_TOURNAMENT_STATES: [&str; 5] = [
@@ -73,7 +74,7 @@ impl KickertoolApiService {
         self.api_key.read().await.clone()
     }
 
-    pub async fn get<T: DeserializeOwned>(&self, endpoint: &str) -> Result<T> {
+    async fn get<T: DeserializeOwned>(&self, endpoint: &str) -> Result<T> {
         let url = format!("{}{}", BASE_URL, endpoint);
 
         let mut request = self.client.get(&url);
@@ -194,5 +195,21 @@ impl KickertoolApiService {
         }
 
         Ok((tournaments, all_tables))
+    }
+}
+
+impl KickertoolSource for KickertoolApiService {
+    async fn table(&self, tournament: &str, table: &str) -> Result<Table> {
+        self.get(&format!("tournaments/{tournament}/courts/{table}"))
+            .await
+    }
+
+    async fn match_data(&self, tournament: &str, id: &str) -> Result<Match> {
+        self.get(&format!("tournaments/{tournament}/matches/{id}"))
+            .await
+    }
+
+    async fn details(&self, tournament: &str) -> Result<TournamentDetails> {
+        self.get(&format!("tournaments/{tournament}")).await
     }
 }
