@@ -50,10 +50,7 @@ impl TableMonitor {
         );
 
         // Read on every start, so edits apply when the table is reselected.
-        let translations = Translations::load(&self.translations_path).unwrap_or_else(|e| {
-            tracing::warn!("Ignoring {}: {:#}", self.translations_path.display(), e);
-            Translations::bundled()
-        });
+        let translations = Translations::load_or_bundled(&self.translations_path);
 
         let poll = Poll {
             api: Arc::clone(&self.api_service),

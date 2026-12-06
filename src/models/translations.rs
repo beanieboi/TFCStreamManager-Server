@@ -42,6 +42,15 @@ impl Translations {
         Ok(translations)
     }
 
+    /// As [`Self::load`]; a broken file is logged and only the bundled
+    /// translations are used.
+    pub fn load_or_bundled(path: &Path) -> Self {
+        Self::load(path).unwrap_or_else(|e| {
+            tracing::warn!("Ignoring {}: {e:#}", path.display());
+            Self::bundled()
+        })
+    }
+
     fn merge(&mut self, other: Self) {
         self.rounds.extend(other.rounds);
         self.groups.extend(other.groups);

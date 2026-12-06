@@ -491,9 +491,7 @@ impl ServerContext {
     /// Names for what is shown, from `translations.toml` (read each time,
     /// so edits apply without a restart).
     pub(super) fn translations(&self) -> crate::models::Translations {
-        let path = self.settings_service.translations_path();
-        crate::models::Translations::load(&path)
-            .unwrap_or_else(|_| crate::models::Translations::bundled())
+        crate::models::Translations::load_or_bundled(&self.settings_service.translations_path())
     }
 
     /// Race target and goals per segment from the settings.

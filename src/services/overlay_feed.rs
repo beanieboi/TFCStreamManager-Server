@@ -34,10 +34,7 @@ impl OverlayFeed {
         let swapped = watch::channel(false).0;
         let mut swapped_rx = swapped.subscribe();
         let view_of = move |scoreboard: Option<&Scoreboard>, swapped: bool| {
-            let translations = Translations::load(&translations).unwrap_or_else(|e| {
-                tracing::warn!("Ignoring {}: {e:#}", translations.display());
-                Translations::bundled()
-            });
+            let translations = Translations::load_or_bundled(&translations);
             scoreboard.map(|s| {
                 let mut view = OverlayView::from_scoreboard(s, &translations);
                 if swapped {
