@@ -64,6 +64,8 @@ It is an adapter onto the match on the table: names become the team names and th
 
 The server owns the match on the table (see the ADRs in `ideas/tfc-stream-manager`). It is persisted to `table_match.json` in the config directory, so a restart resumes a running match.
 
+Every match put on the table and every change of its score is also appended to `match_log/matches-YYYY-MM-DD.jsonl` in the config directory, one JSON object per line with a timestamp (`called`, `restored`, `score`, `finished`, `cleared`). `streamcutter plan` turns it into the list of games to cut from the OBS recording.
+
 | Method | Path | |
 |--------|------|-|
 | `GET` | `/api/mtfv/fixtures?date=YYYY-MM-DD` | Begegnungen on that day (default today) |

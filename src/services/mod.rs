@@ -2,6 +2,7 @@ mod api;
 mod debug;
 pub mod logging;
 mod match_api;
+mod match_log;
 pub(crate) mod match_store;
 mod overlay_feed;
 pub(crate) mod overlays;
@@ -13,6 +14,7 @@ mod web_server;
 
 pub use api::{ApiError, KickertoolApiService};
 pub use match_api::MatchServices;
+pub use match_log::MatchLog;
 pub use match_store::MatchStore;
 pub use overlay_feed::{OverlayFeed, overlay_key};
 pub use overlays::{

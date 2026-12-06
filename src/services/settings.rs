@@ -260,6 +260,11 @@ impl SettingsService {
         self.config_dir.join("table_match.json")
     }
 
+    /// The match log for cutting the recording (`matches-<date>.jsonl`).
+    pub fn match_log_dir(&self) -> PathBuf {
+        self.config_dir.join("match_log")
+    }
+
     /// The overlay templates (ADR 0010). One library, shared by every
     /// caller, so [`Self::use_overlay_dir`] applies everywhere at once.
     pub fn overlays(&self) -> OverlayLibrary {

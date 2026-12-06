@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Mutex, watch};
 
+use super::match_log::MatchLog;
 use crate::competition::{
     CommandError, Event, Labels, MatchFormat, Scoreboard, Side, Slot, TableMatch,
 };
@@ -57,12 +58,14 @@ struct Inner {
     day: Mutex<Option<TableMatch>>,
     tx: watch::Sender<Option<Scoreboard>>,
     path: Option<PathBuf>,
+    log: Option<MatchLog>,
     activity: std::sync::Mutex<VecDeque<Activity>>,
 }
 
 impl MatchStore {
-    /// Restores the match day persisted at `path`, if any.
-    pub fn open(path: PathBuf) -> Self {
+    /// Restores the match day persisted at `path`, if any. Matches and
+    /// score changes go to `log`, if given.
+    pub fn open(path: PathBuf, log: Option<MatchLog>) -> Self {
         let day = match std::fs::read_to_string(&path) {
             Ok(json) => serde_json::from_str::<TableMatch>(&json)
                 .inspect_err(|e| tracing::warn!("Ignoring unreadable {}: {}", path.display(), e))
@@ -73,21 +76,25 @@ impl MatchStore {
                 None
             }
         };
-        Self::build(day, Some(path))
+        if let (Some(log), Some(day)) = (&log, &day) {
+            log.restored(day);
+        }
+        Self::build(day, Some(path), log)
     }
 
     #[cfg(test)]
     pub fn in_memory() -> Self {
-        Self::build(None, None)
+        Self::build(None, None, None)
     }
 
-    fn build(day: Option<TableMatch>, path: Option<PathBuf>) -> Self {
+    fn build(day: Option<TableMatch>, path: Option<PathBuf>, log: Option<MatchLog>) -> Self {
         let tx = watch::Sender::new(day.as_ref().map(TableMatch::scoreboard));
         Self {
             inner: Arc::new(Inner {
                 day: Mutex::new(day),
                 tx,
                 path,
+                log,
                 activity: Default::default(),
             }),
         }
@@ -160,6 +167,12 @@ impl MatchStore {
         let mut guard = self.inner.day.lock().await;
         *guard = day;
         self.commit(&guard);
+        if let Some(log) = &self.inner.log {
+            match guard.as_ref() {
+                Some(m) => log.called(m),
+                None => log.cleared(),
+            }
+        }
         let action = match guard.as_ref() {
             Some(m) => serde_json::json!({
                 "new_match": format!("{} – {}", m.home.name, m.away.name)
@@ -244,6 +257,9 @@ impl MatchStore {
             events => Some(serde_json::to_value(events).unwrap_or_default()),
         };
         self.commit(&guard);
+        if let (Some(log), Some(day)) = (&self.inner.log, guard.as_ref()) {
+            log.changed(day);
+        }
         if let Some(action) = action {
             self.record(action, None, Some(&scoreboard));
         }
@@ -356,7 +372,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("table_match.json");
 
-        let store = MatchStore::open(path.clone());
+        let store = MatchStore::open(path.clone(), None);
         assert!(store.scoreboard().is_none());
         store.replace(Some(day())).await;
         store
@@ -364,13 +380,13 @@ pub(crate) mod tests {
             .await
             .unwrap();
 
-        let restored = MatchStore::open(path.clone());
+        let restored = MatchStore::open(path.clone(), None);
         let sb = restored.scoreboard().unwrap();
         assert_eq!((sb.revision, sb.away.score), (1, 1));
 
         restored.replace(None).await;
         assert!(!path.exists());
-        assert!(MatchStore::open(path).scoreboard().is_none());
+        assert!(MatchStore::open(path, None).scoreboard().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

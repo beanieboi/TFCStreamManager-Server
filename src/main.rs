@@ -10,7 +10,9 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use mtfv::MtfvClient;
-use services::{KickertoolApiService, MatchServices, MatchStore, OverlayFeed, SettingsService};
+use services::{
+    KickertoolApiService, MatchLog, MatchServices, MatchStore, OverlayFeed, SettingsService,
+};
 use ui::MainWindow;
 
 const APP_ID: &str = "com.benfritsch.TFCStreamManager";
@@ -67,7 +69,10 @@ fn main() -> glib::ExitCode {
                 .expect("Failed to initialize API service"),
         );
 
-        let store = MatchStore::open(settings_service.table_match_path());
+        let store = MatchStore::open(
+            settings_service.table_match_path(),
+            Some(MatchLog::new(settings_service.match_log_dir())),
+        );
         let overlay = OverlayFeed::new(store.clone(), settings_service.translations_path());
         let match_services = MatchServices {
             settings: Arc::clone(&settings),
