@@ -166,7 +166,7 @@ pub fn overlay_key(scoreboard: &crate::competition::Scoreboard) -> String {
 mod tests {
     use super::*;
     use crate::competition::{CompetitionKind, Event, Side};
-    use crate::services::match_store::tests::sample_day;
+    use crate::services::match_store::tests::sample_match;
 
     #[tokio::test]
     async fn the_view_follows_the_match_on_the_table() {
@@ -176,7 +176,7 @@ mod tests {
         assert!(rx.borrow_and_update().is_none());
         assert_eq!(feed.competition(), None);
 
-        store.replace(Some(sample_day())).await;
+        store.replace(Some(sample_match())).await;
         rx.wait_for(|v| v.is_some()).await.unwrap();
         assert_eq!(feed.competition(), Some(CompetitionKind::Manual));
 
@@ -195,7 +195,7 @@ mod tests {
     #[tokio::test]
     async fn seitenwechsel_swaps_the_view_but_not_the_match() {
         let store = MatchStore::in_memory();
-        store.replace(Some(sample_day())).await;
+        store.replace(Some(sample_match())).await;
         store
             .apply(Event::Goal { side: Side::Home }, 0)
             .await
@@ -236,7 +236,7 @@ mod tests {
     #[tokio::test]
     async fn starts_with_a_restored_match() {
         let store = MatchStore::in_memory();
-        store.replace(Some(sample_day())).await;
+        store.replace(Some(sample_match())).await;
         let feed = OverlayFeed::new(store, "/nonexistent".into());
         assert!(feed.subscribe().borrow().is_some());
     }
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(single(kickertool(), false), "kickertool:doubles");
         assert_eq!(single(Competition::Manual, true), "manual:singles");
         assert_eq!(
-            overlay_key(&sample_day().scoreboard()),
+            overlay_key(&sample_match().scoreboard()),
             "manual:race",
             "a Frei race is a race, whoever plays"
         );

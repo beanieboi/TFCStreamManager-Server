@@ -57,13 +57,13 @@ impl MatchLog {
         }
     }
 
-    /// `sb` is the scoreboard of `day`, which the caller has at hand.
-    pub fn called(&self, day: &TableMatch, sb: &Scoreboard) {
-        self.start("called", day, sb);
+    /// `sb` is the scoreboard of `table_match`, which the caller has at hand.
+    pub fn called(&self, table_match: &TableMatch, sb: &Scoreboard) {
+        self.start("called", table_match, sb);
     }
 
-    pub fn restored(&self, day: &TableMatch, sb: &Scoreboard) {
-        self.start("restored", day, sb);
+    pub fn restored(&self, table_match: &TableMatch, sb: &Scoreboard) {
+        self.start("restored", table_match, sb);
     }
 
     pub fn cleared(&self) {
@@ -90,20 +90,20 @@ impl MatchLog {
         }
     }
 
-    fn start(&self, event: &str, day: &TableMatch, sb: &Scoreboard) {
+    fn start(&self, event: &str, table_match: &TableMatch, sb: &Scoreboard) {
         let counters = Counters::of(sb);
         *self.lock() = Some(counters);
-        let l = &day.labels;
+        let l = &table_match.labels;
         self.write(json!({
             "event": event,
-            "match": match_key(&day.competition),
+            "match": match_key(&table_match.competition),
             "tournament": l.tournament,
             "round": l.round,
             "group": l.group,
             "discipline": l.discipline,
             "table": l.table,
-            "home": day.home.name,
-            "away": day.away.name,
+            "home": table_match.home.name,
+            "away": table_match.away.name,
             "goals": [counters.goals.0, counters.goals.1],
             "sets": [counters.sets.0, counters.sets.1],
         }));
@@ -174,7 +174,7 @@ fn match_key(c: &Competition) -> String {
 mod tests {
     use super::*;
     use crate::competition::{Event, Side};
-    use crate::services::match_store::tests::sample_day;
+    use crate::services::match_store::tests::sample_match;
     use chrono::TimeZone;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -198,18 +198,20 @@ mod tests {
         let t = Local.with_ymd_and_hms(2026, 12, 6, 14, 3, 12).unwrap();
         *log.now.lock().unwrap() = Some(t);
 
-        let mut day = sample_day();
-        log.called(&day, &day.scoreboard());
-        log.changed(&day.scoreboard()); // nothing changed
-        day.apply(Event::Goal { side: Side::Away }, 0).unwrap();
-        log.changed(&day.scoreboard());
+        let mut table_match = sample_match();
+        log.called(&table_match, &table_match.scoreboard());
+        log.changed(&table_match.scoreboard()); // nothing changed
+        table_match
+            .apply(Event::Goal { side: Side::Away }, 0)
+            .unwrap();
+        log.changed(&table_match.scoreboard());
         log.cleared();
 
         let got = lines(&dir.join("matches-2026-12-06.jsonl"));
         let events: Vec<_> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
         assert_eq!(events, ["called", "score", "cleared"]);
         assert_eq!(got[0]["match"], "manual");
-        assert_eq!(got[0]["home"], day.home.name);
+        assert_eq!(got[0]["home"], table_match.home.name);
         assert_eq!(
             got[0]["time"],
             t.to_rfc3339_opts(SecondsFormat::Millis, false)
@@ -222,7 +224,7 @@ mod tests {
     fn changes_before_a_call_are_not_logged() {
         let dir = temp_dir("uncalled");
         let log = MatchLog::new(dir.clone());
-        log.changed(&sample_day().scoreboard());
+        log.changed(&sample_match().scoreboard());
         assert!(!dir.exists());
     }
 
@@ -235,7 +237,7 @@ mod tests {
         let log_dir = dir.join("log");
 
         let store = MatchStore::open(state.clone(), Some(MatchLog::new(log_dir.clone())));
-        store.replace(Some(sample_day())).await;
+        store.replace(Some(sample_match())).await;
         store
             .apply(Event::Goal { side: Side::Home }, 0)
             .await

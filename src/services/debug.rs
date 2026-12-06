@@ -162,7 +162,7 @@ mod tests {
     use super::*;
     use crate::competition::{Event, Side};
     use crate::services::MatchStore;
-    use crate::services::match_store::tests::sample_day;
+    use crate::services::match_store::tests::sample_match;
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
     use tower::ServiceExt;
@@ -191,7 +191,7 @@ mod tests {
     #[tokio::test]
     async fn shows_the_match_its_changes_and_stores_feedback() {
         let store = MatchStore::in_memory();
-        store.replace(Some(sample_day())).await;
+        store.replace(Some(sample_match())).await;
         crate::services::match_store::ORIGIN
             .scope(
                 "test".into(),

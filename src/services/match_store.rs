@@ -55,7 +55,7 @@ pub struct MatchStore {
 }
 
 struct Inner {
-    day: Mutex<Option<TableMatch>>,
+    table_match: Mutex<Option<TableMatch>>,
     tx: watch::Sender<Option<Scoreboard>>,
     path: Option<PathBuf>,
     log: Option<MatchLog>,
@@ -66,7 +66,7 @@ impl MatchStore {
     /// Restores the match persisted at `path`, if any. Matches and
     /// score changes go to `log`, if given.
     pub fn open(path: PathBuf, log: Option<MatchLog>) -> Self {
-        let day = match std::fs::read_to_string(&path) {
+        let table_match = match std::fs::read_to_string(&path) {
             Ok(json) => serde_json::from_str::<TableMatch>(&json)
                 .inspect_err(|e| tracing::warn!("Ignoring unreadable {}: {}", path.display(), e))
                 .ok(),
@@ -76,10 +76,10 @@ impl MatchStore {
                 None
             }
         };
-        if let (Some(log), Some(day)) = (&log, &day) {
-            log.restored(day, &day.scoreboard());
+        if let (Some(log), Some(table_match)) = (&log, &table_match) {
+            log.restored(table_match, &table_match.scoreboard());
         }
-        Self::build(day, Some(path), log)
+        Self::build(table_match, Some(path), log)
     }
 
     #[cfg(test)]
@@ -87,11 +87,15 @@ impl MatchStore {
         Self::build(None, None, None)
     }
 
-    fn build(day: Option<TableMatch>, path: Option<PathBuf>, log: Option<MatchLog>) -> Self {
-        let tx = watch::Sender::new(day.as_ref().map(TableMatch::scoreboard));
+    fn build(
+        table_match: Option<TableMatch>,
+        path: Option<PathBuf>,
+        log: Option<MatchLog>,
+    ) -> Self {
+        let tx = watch::Sender::new(table_match.as_ref().map(TableMatch::scoreboard));
         Self {
             inner: Arc::new(Inner {
-                day: Mutex::new(day),
+                table_match: Mutex::new(table_match),
                 tx,
                 path,
                 log,
@@ -149,13 +153,13 @@ impl MatchStore {
     }
 
     pub async fn current(&self) -> Option<TableMatch> {
-        self.inner.day.lock().await.clone()
+        self.inner.table_match.lock().await.clone()
     }
 
     /// Replaces the match on the table. The previous event log is
     /// discarded.
-    pub async fn replace(&self, day: Option<TableMatch>) {
-        match &day {
+    pub async fn replace(&self, table_match: Option<TableMatch>) {
+        match &table_match {
             Some(m) => tracing::info!(
                 "On the table: {} {} – {} ({})",
                 m.competition.kind().key(),
@@ -165,8 +169,8 @@ impl MatchStore {
             ),
             None => tracing::info!("Table cleared"),
         }
-        let mut guard = self.inner.day.lock().await;
-        *guard = day;
+        let mut guard = self.inner.table_match.lock().await;
+        *guard = table_match;
         let scoreboard = self.commit(&guard);
         if let Some(log) = &self.inner.log {
             match (guard.as_ref(), &scoreboard) {
@@ -188,7 +192,7 @@ impl MatchStore {
         event: Event,
         expected_revision: u64,
     ) -> Result<Scoreboard, StoreError> {
-        self.mutate(|day| day.apply(event, expected_revision)).await
+        self.mutate(|m| m.apply(event, expected_revision)).await
     }
 
     pub async fn set_lineup(
@@ -198,7 +202,7 @@ impl MatchStore {
         player_ids: Vec<String>,
         expected_revision: u64,
     ) -> Result<Scoreboard, StoreError> {
-        self.mutate(|day| day.set_lineup(side, slot, player_ids, expected_revision))
+        self.mutate(|m| m.set_lineup(side, slot, player_ids, expected_revision))
             .await
     }
 
@@ -209,7 +213,7 @@ impl MatchStore {
         away: Option<String>,
         expected_revision: u64,
     ) -> Result<Scoreboard, StoreError> {
-        self.mutate(|day| day.set_setup(labels, home, away, expected_revision))
+        self.mutate(|m| m.set_setup(labels, home, away, expected_revision))
             .await
     }
 
@@ -218,7 +222,7 @@ impl MatchStore {
         format: MatchFormat,
         expected_revision: u64,
     ) -> Result<Scoreboard, StoreError> {
-        self.mutate(|day| day.set_format(format, expected_revision))
+        self.mutate(|m| m.set_format(format, expected_revision))
             .await
     }
 
@@ -229,9 +233,9 @@ impl MatchStore {
         &self,
         f: impl FnOnce(&mut TableMatch, u64) -> Result<(), CommandError>,
     ) -> Result<Scoreboard, StoreError> {
-        self.mutate(|day| {
-            let revision = day.revision();
-            f(day, revision)
+        self.mutate(|m| {
+            let revision = m.revision();
+            f(m, revision)
         })
         .await
     }
@@ -240,16 +244,16 @@ impl MatchStore {
         &self,
         f: impl FnOnce(&mut TableMatch) -> Result<(), CommandError>,
     ) -> Result<Scoreboard, StoreError> {
-        let mut guard = self.inner.day.lock().await;
-        let day = guard.as_mut().ok_or(StoreError::NoMatch)?;
-        let (logged, revision) = (day.events().len(), day.revision());
-        if let Err(e) = f(day) {
-            let sb = day.scoreboard();
+        let mut guard = self.inner.table_match.lock().await;
+        let table_match = guard.as_mut().ok_or(StoreError::NoMatch)?;
+        let (logged, revision) = (table_match.events().len(), table_match.revision());
+        if let Err(e) = f(table_match) {
+            let sb = table_match.scoreboard();
             self.record(serde_json::Value::Null, Some(e.to_string()), Some(&sb));
             return Err(e.into());
         }
-        let action = match &day.events()[logged.min(day.events().len())..] {
-            [] if day.revision() == revision => None,
+        let action = match &table_match.events()[logged.min(table_match.events().len())..] {
+            [] if table_match.revision() == revision => None,
             [] => Some(serde_json::json!("lineup, setup or format")),
             events => Some(serde_json::to_value(events).unwrap_or_default()),
         };
@@ -265,9 +269,9 @@ impl MatchStore {
 
     /// Persists and publishes; returns the scoreboard published. Called with
     /// the lock held, so writes and notifications happen in mutation order.
-    fn commit(&self, day: &Option<TableMatch>) -> Option<Scoreboard> {
+    fn commit(&self, table_match: &Option<TableMatch>) -> Option<Scoreboard> {
         if let Some(path) = &self.inner.path
-            && let Err(e) = persist(path, day)
+            && let Err(e) = persist(path, table_match)
         {
             tracing::error!(
                 "Failed to save the match on the table to {}: {}",
@@ -275,21 +279,21 @@ impl MatchStore {
                 e
             );
         }
-        let scoreboard = day.as_ref().map(TableMatch::scoreboard);
+        let scoreboard = table_match.as_ref().map(TableMatch::scoreboard);
         self.inner.tx.send_replace(scoreboard.clone());
         scoreboard
     }
 }
 
-fn persist(path: &PathBuf, day: &Option<TableMatch>) -> std::io::Result<()> {
-    let Some(day) = day else {
+fn persist(path: &PathBuf, table_match: &Option<TableMatch>) -> std::io::Result<()> {
+    let Some(table_match) = table_match else {
         return match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
     };
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(day)?)?;
+    std::fs::write(&tmp, serde_json::to_vec_pretty(table_match)?)?;
     std::fs::rename(tmp, path)
 }
 
@@ -298,11 +302,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::competition::{Competition, Format, Labels, parse_modus, test_support::team};
 
-    pub(crate) fn sample_day() -> TableMatch {
-        day()
-    }
-
-    fn day() -> TableMatch {
+    pub(crate) fn sample_match() -> TableMatch {
         TableMatch::new(
             Labels {
                 tournament: "Test".into(),
@@ -329,7 +329,7 @@ pub(crate) mod tests {
         let mut rx = store.subscribe();
         assert!(rx.borrow_and_update().is_none());
 
-        store.replace(Some(day())).await;
+        store.replace(Some(sample_match())).await;
         assert!(rx.has_changed().unwrap());
         assert_eq!(rx.borrow_and_update().as_ref().unwrap().revision, 0);
 
@@ -344,7 +344,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn stale_revision_is_a_conflict_and_not_published() {
         let store = MatchStore::in_memory();
-        store.replace(Some(day())).await;
+        store.replace(Some(sample_match())).await;
         store
             .apply(Event::Goal { side: Side::Home }, 0)
             .await
@@ -371,7 +371,7 @@ pub(crate) mod tests {
 
         let store = MatchStore::open(path.clone(), None);
         assert!(store.scoreboard().is_none());
-        store.replace(Some(day())).await;
+        store.replace(Some(sample_match())).await;
         store
             .apply(Event::Goal { side: Side::Away }, 0)
             .await

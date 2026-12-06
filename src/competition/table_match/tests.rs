@@ -16,7 +16,7 @@ pub fn team(id: &str, players: &[(&str, &str)]) -> Team {
     }
 }
 
-fn day(format: Format, modus: &str) -> TableMatch {
+fn with_modus(format: Format, modus: &str) -> TableMatch {
     TableMatch::new(
         Labels {
             tournament: "Test".into(),
@@ -58,7 +58,7 @@ pub fn play_unit(m: &mut TableMatch, home: u16, away: u16) {
 
 #[test]
 fn race_from_adr_example() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
     // running totals 6:3 12:10 18:13 24:15 30:23 35:36 42:40
     for (h, a) in [(6, 3), (6, 7), (6, 3), (6, 2), (6, 8), (5, 13), (7, 4)] {
         play_unit(&mut m, h, a);
@@ -72,7 +72,7 @@ fn race_from_adr_example() {
 
 #[test]
 fn race_segment_advances_on_leader_threshold() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
     for _ in 0..5 {
         goal(&mut m, Side::Home);
     }
@@ -87,7 +87,7 @@ fn race_segment_advances_on_leader_threshold() {
 
 #[test]
 fn race_draw_at_41() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
     for (h, a) in [(6, 5), (5, 7), (7, 3), (6, 3), (6, 7), (6, 8), (5, 8)] {
         play_unit(&mut m, h, a);
     }
@@ -103,7 +103,7 @@ fn race_draw_at_41() {
 
 #[test]
 fn undo_crosses_segment_boundary() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
     for _ in 0..6 {
         goal(&mut m, Side::Away);
     }
@@ -118,7 +118,7 @@ fn undo_crosses_segment_boundary() {
 
 #[test]
 fn undo_reverts_finish_and_double_undo() {
-    let mut m = day(Format::mtfv_sets(), "D1D1H,D1D1G");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G");
     goal(&mut m, Side::Home);
     goal(&mut m, Side::Home);
     let rev = m.revision();
@@ -137,7 +137,7 @@ fn undo_reverts_finish_and_double_undo() {
 
 #[test]
 fn stale_revision_is_rejected() {
-    let mut m = day(Format::mtfv_sets(), "D1D1H,D1D1G");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G");
     goal(&mut m, Side::Home);
     assert_eq!(
         m.apply(Event::Goal { side: Side::Home }, 0),
@@ -159,7 +159,7 @@ fn next_game(m: &mut TableMatch) {
 
 #[test]
 fn mtfv_sets_end_by_hand_and_keep_their_goals() {
-    let mut m = day(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
     play_unit(&mut m, 8, 7);
     let sb = m.scoreboard();
     assert_eq!(sb.outcome, None);
@@ -174,7 +174,7 @@ fn mtfv_sets_end_by_hand_and_keep_their_goals() {
 
 #[test]
 fn the_operator_moves_on_to_the_next_game() {
-    let mut m = day(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
     won(&mut m, Side::Home);
     assert_eq!(m.next_game(), None, "the game is not over");
     won(&mut m, Side::Away);
@@ -198,7 +198,7 @@ fn the_operator_moves_on_to_the_next_game() {
 
 #[test]
 fn the_last_set_ends_the_begegnung_by_sets() {
-    let mut m = day(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
     won(&mut m, Side::Home);
     won(&mut m, Side::Home);
     next_game(&mut m);
@@ -212,7 +212,7 @@ fn the_last_set_ends_the_begegnung_by_sets() {
 
 #[test]
 fn only_the_last_set_can_be_reopened() {
-    let mut m = day(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
     goal(&mut m, Side::Home);
     won(&mut m, Side::Home);
     let rev = m.revision();
@@ -235,7 +235,7 @@ fn only_the_last_set_can_be_reopened() {
 
 #[test]
 fn select_jumps_to_unit_in_sets_only() {
-    let mut m = day(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
     m.apply(Event::Select { unit: 2 }, 0).unwrap();
     goal(&mut m, Side::Away);
     assert_eq!(m.progress().scores[2], (0, 1));
@@ -244,7 +244,7 @@ fn select_jumps_to_unit_in_sets_only() {
         Err(CommandError::NoSuchUnit(9))
     );
 
-    let mut race = day(Format::mtfv_race(), "D1D1,D2D2");
+    let mut race = with_modus(Format::mtfv_race(), "D1D1,D2D2");
     assert_eq!(
         race.apply(Event::Select { unit: 1 }, 0),
         Err(CommandError::SelectInRace)
@@ -253,7 +253,7 @@ fn select_jumps_to_unit_in_sets_only() {
 
 #[test]
 fn lineups_are_validated_and_resolved() {
-    let mut m = day(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1H,D1D1G,E1E1H,E1E1G");
     m.set_lineup(
         Side::Home,
         Slot::doubles(1),
@@ -286,7 +286,7 @@ fn lineups_are_validated_and_resolved() {
 
 #[test]
 fn persists_and_restores() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
     play_unit(&mut m, 6, 2);
     let json = serde_json::to_string(&m).unwrap();
     let back: TableMatch = serde_json::from_str(&json).unwrap();
@@ -392,7 +392,7 @@ fn sets_are_only_entered_by_hand_in_manual_sets() {
 
 #[test]
 fn correct_in_a_race_sets_the_totals() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5");
     correct(&mut m, 14, 9).unwrap();
     let sb = m.scoreboard();
     assert_eq!((sb.home.score, sb.away.score), (14, 9));
@@ -429,7 +429,7 @@ fn format_change_replays_the_log() {
 
 #[test]
 fn mtfv_format_is_fixed() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2");
     m.competition = Competition::Mtfv {
         veranstaltung_id: 1,
         begegnung_id: 2,
@@ -467,7 +467,7 @@ fn setup_changes_names_and_labels() {
 
 #[test]
 fn typed_names_and_roster_ids_both_resolve() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2");
     m.set_lineup(
         Side::Home,
         Slot::doubles(1),
@@ -487,7 +487,7 @@ fn typed_names_and_roster_ids_both_resolve() {
 
 #[test]
 fn race_target_changes_and_replays() {
-    let mut m = day(Format::mtfv_race(), "D1D1,D2D2");
+    let mut m = with_modus(Format::mtfv_race(), "D1D1,D2D2");
     correct(&mut m, 30, 20).unwrap();
     let rev = m.revision();
     m.set_race(30, 6, rev).unwrap();
@@ -547,7 +547,7 @@ fn timeouts_count_per_set_and_undo() {
 
 #[test]
 fn timeouts_start_again_in_the_next_set_of_a_league_game() {
-    let mut m = day(Format::mtfv_sets(), "D1D1,D1D1");
+    let mut m = with_modus(Format::mtfv_sets(), "D1D1,D1D1");
     timeout(&mut m, Side::Home).unwrap();
     assert_eq!(timeouts(&m), (1, 0));
     set_won(&mut m, Side::Home);

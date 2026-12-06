@@ -194,9 +194,9 @@ async fn steady_sets_go_to_a_new_match_at_once() {
 
 #[tokio::test]
 async fn steady_timeouts_go_to_the_phones_side() {
-    use crate::services::match_store::tests::sample_day;
+    use crate::services::match_store::tests::sample_match;
     let store = MatchStore::in_memory();
-    store.replace(Some(sample_day())).await;
+    store.replace(Some(sample_match())).await;
     let app = router(Trackers::default(), store.clone());
     let timeouts = || {
         let sb = store.scoreboard().unwrap();
@@ -226,9 +226,9 @@ async fn steady_timeouts_go_to_the_phones_side() {
 
 #[tokio::test]
 async fn the_server_decides_which_team_a_phone_counts() {
-    use crate::services::match_store::tests::sample_day;
+    use crate::services::match_store::tests::sample_match;
     let store = MatchStore::in_memory();
-    store.replace(Some(sample_day())).await;
+    store.replace(Some(sample_match())).await;
     let trackers = Trackers::default();
     let app = router(trackers.clone(), store.clone());
     let phone_b = || {
@@ -263,9 +263,9 @@ async fn the_server_decides_which_team_a_phone_counts() {
 
 #[tokio::test]
 async fn switching_the_home_end_takes_the_readings_at_once() {
-    use crate::services::match_store::tests::sample_day;
+    use crate::services::match_store::tests::sample_match;
     let store = MatchStore::in_memory();
-    store.replace(Some(sample_day())).await;
+    store.replace(Some(sample_match())).await;
     let trackers = Trackers::default();
     let app = router(trackers.clone(), MatchStore::in_memory());
     let phone = |id: &str, end: &str, goals: u32, timeouts: u32| {

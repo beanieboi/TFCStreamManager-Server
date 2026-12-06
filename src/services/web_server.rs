@@ -603,7 +603,7 @@ mod tests {
         let overlay = overlay_manager();
         overlay
             .store()
-            .replace(Some(crate::services::match_store::tests::sample_day()))
+            .replace(Some(crate::services::match_store::tests::sample_match()))
             .await;
         let app = test_app(overlay.clone(), Settings::default());
         post_scores(app, r#"{"teamAScore":2,"teamBScore":0}"#).await;

@@ -133,7 +133,7 @@ fn mirrored_result(
 
 async fn get_match(State(state): State<Arc<ApiState>>) -> Response {
     match state.store.current().await {
-        Some(day) => Json(day).into_response(),
+        Some(table_match) => Json(table_match).into_response(),
         None => StoreError::NoMatch.into_response(),
     }
 }
@@ -311,11 +311,11 @@ async fn load_match(State(state): State<Arc<ApiState>>, Json(start): Json<StartM
         let settings = state.settings.read().await;
         FormatRules::race_to(settings.race_target, settings.race_segment)
     };
-    let day = match league.table_match(begegnung_id, &rules) {
-        Ok(day) => day,
+    let table_match = match league.table_match(begegnung_id, &rules) {
+        Ok(table_match) => table_match,
         Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e),
     };
-    state.store.replace(Some(day)).await;
+    state.store.replace(Some(table_match)).await;
     created(&state.store)
 }
 
@@ -363,7 +363,7 @@ mod tests {
     }
 
     async fn load(store: &MatchStore) {
-        let day = TableMatch::new(
+        let table_match = TableMatch::new(
             Labels {
                 tournament: "Test".into(),
                 ..Default::default()
@@ -379,7 +379,7 @@ mod tests {
             },
         )
         .unwrap();
-        store.replace(Some(day)).await;
+        store.replace(Some(table_match)).await;
     }
 
     async fn call(

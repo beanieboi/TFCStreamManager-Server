@@ -36,7 +36,7 @@ For building from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ### OBS Browser Source Settings
 
-- **URL:** `http://localhost:8080` (or your configured port) follows the template selected in the app. `http://localhost:8080/overlay/<name>` always shows that one template, e.g. for a separate source per OBS scene. The tooltip of "Overlay anzeigen" shows the URL of the template on air.
+- **URL:** `http://localhost:8080` (or your configured port) follows the template on air, which the match on the table decides. `http://localhost:8080/overlay/<name>` always shows that one template, e.g. for a separate source per OBS scene. The tooltip of "Overlay anzeigen" shows the URL of the template on air.
 - **Width:** 1920 (recommended)
 - **Height:** 1080 (recommended)
 - **Custom CSS:** Leave empty or customize as needed
