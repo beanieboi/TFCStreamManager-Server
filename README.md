@@ -190,6 +190,24 @@ Values are names and numbers; words like "Abschnitt" belong in the template. The
 
 Pages at `/` reload when another template is selected. The Frei form disables the fields whose placeholder the template for Frei does not use.
 
+## Backup and restore
+
+Settings → "Sicherung erstellen" writes `TFC-Backup-<date>-<time>.tar.gz` to `~/Dokumente/TFC StreamManager/Backups`. It holds:
+
+| Folder in the archive | What |
+|---|---|
+| `tfc/` | `settings.json`, `translations.toml`, `table_match.json`, `match_log/` |
+| `overlays/` | the overlay folder |
+| `obs/` | OBS's `global.ini`/`user.ini`, every scene collection (`basic/scenes/*.json`) and profile (`basic/profiles/`), without the stream key (`service.json`) and the WebSocket password |
+| `media/` | local files OBS sources use (images, videos, slideshows), by their absolute path; above 500 MB they are only listed |
+| `MANIFEST.txt` | version, date, home folder, what was skipped |
+
+OBS is found in `~/.config/obs-studio`, else in the Flatpak's `~/.var/app/com.obsproject.Studio/config/obs-studio`. Without OBS the backup has the app only.
+
+OBS in short: a *scene collection* is the scenes and their sources (the browser sources pointing at this app, cameras, images); a *profile* is the output (resolution, encoder, bitrate, recording path, streaming service and key). Both are switched in OBS's menus; the backup takes all of them.
+
+"Wiederherstellen…" picks a backup; OBS has to be closed. The app restarts and, before it reads anything, backs up the current state (`…-vor-Wiederherstellung.tar.gz`), then replaces settings, the match, the match log and the OBS files, and adds the overlays and media files (files only on this computer stay). A backup from another computer works too: its home folder is replaced by this one in paths and in OBS's files. Enter the Kickertool API key and the stream key again on a new computer.
+
 ## Moving commits to another computer (netcat)
 
 For when the streaming computer cannot push to GitHub: send the commits as a patch over the local network to a computer that can, push from there, then pull here.

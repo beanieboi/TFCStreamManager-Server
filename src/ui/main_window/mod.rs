@@ -192,6 +192,10 @@ impl MainWindow {
         Self { window }
     }
 
+    pub fn window(&self) -> ApplicationWindow {
+        self.window.clone()
+    }
+
     pub fn setup(
         self,
         settings_service: Arc<SettingsService>,

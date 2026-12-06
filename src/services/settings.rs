@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
-use directories::{ProjectDirs, UserDirs};
+use directories::{BaseDirs, ProjectDirs, UserDirs};
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::OverlayLibrary;
+use super::backup::{self, Locations};
 use crate::competition::{CompetitionKind, SlotKind, kinds_from_letters};
 
 /// What a Frei match is: it decides fields, format and overlay template.
@@ -140,7 +141,7 @@ impl Default for Settings {
 pub struct SettingsService {
     config_dir: PathBuf,
     settings_path: PathBuf,
-    /// The folder the operator works in: the overlays.
+    /// The folder the operator works in: overlays and backups.
     user_dir: PathBuf,
     overlays: OverlayLibrary,
 }
@@ -149,6 +150,7 @@ pub struct SettingsService {
 const OLD_OVERLAY_DIR: &str = "overlays";
 const USER_DIR: &str = "TFC StreamManager";
 const OVERLAY_DIR: &str = "Overlays";
+const BACKUP_DIR: &str = "Backups";
 
 impl SettingsService {
     fn keyring_entry(&self) -> Result<Entry> {
@@ -164,7 +166,8 @@ impl SettingsService {
         fs::create_dir_all(&config_dir)?;
 
         let settings_path = config_dir.join("settings.json");
-        // Documents, not a hidden folder: overlays are edited by hand.
+        // Documents, not a hidden folder: overlays are edited by hand and
+        // backups are copied off the computer.
         let user_dir = UserDirs::new()
             .map(|u| u.document_dir().unwrap_or(u.home_dir()).join(USER_DIR))
             .unwrap_or_else(|| config_dir.clone());
@@ -265,6 +268,27 @@ impl SettingsService {
         self.user_dir.join(OVERLAY_DIR)
     }
 
+    /// Where backups are written and the restore dialog starts.
+    pub fn backup_dir(&self) -> PathBuf {
+        self.user_dir.join(BACKUP_DIR)
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    /// What a backup takes, with the overlay folder of these settings.
+    pub fn backup_locations(&self, settings: &Settings) -> Locations {
+        Locations {
+            config_dir: self.config_dir.clone(),
+            overlay_dir: self.overlay_dir(settings),
+            obs_dir: backup::find_obs_dir(),
+            home: BaseDirs::new()
+                .map(|d| d.home_dir().to_path_buf())
+                .unwrap_or_default(),
+        }
+    }
+
     /// Moves the overlays from the config folder, where they used to be by
     /// default, to the user folder. Only for the default folder, and only
     /// once: a new folder that exists already is left alone.
@@ -293,7 +317,8 @@ impl SettingsService {
     }
 }
 
-/// Moves `old` to `new` when `old` has files and `new` does not exist yet.
+/// Moves `old` to `new` when `old` has files and `new` does not exist yet;
+/// a copy when they are on different file systems.
 fn move_dir(old: &Path, new: &Path) -> Result<bool> {
     let has_files = fs::read_dir(old).is_ok_and(|mut entries| entries.next().is_some());
     if !has_files || new.exists() {
@@ -302,7 +327,10 @@ fn move_dir(old: &Path, new: &Path) -> Result<bool> {
     if let Some(parent) = new.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::rename(old, new)?;
+    if fs::rename(old, new).is_err() {
+        backup::copy_dir(old, new)?;
+        fs::remove_dir_all(old)?;
+    }
     Ok(true)
 }
 

@@ -1,4 +1,5 @@
 mod api;
+pub mod backup;
 mod debug;
 pub mod logging;
 mod match_api;

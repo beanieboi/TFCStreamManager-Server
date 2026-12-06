@@ -27,6 +27,8 @@ tokio = { version = "1.51.1", features = ["full"] }
 tower-http = { version = "0.7.0", features = ["cors"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "chrono"] }
+tar = { version = "0.4.46", default-features = false }
+flate2 = "1.1.11"
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }

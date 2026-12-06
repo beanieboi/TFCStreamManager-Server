@@ -6,6 +6,7 @@ mod ui;
 
 use gtk4::Application;
 use gtk4::prelude::*;
+use std::os::unix::process::CommandExt;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -23,6 +24,10 @@ fn main() -> glib::ExitCode {
     if let Err(e) = services::logging::init() {
         eprintln!("Logging to a file is not possible: {e:#}");
     }
+
+    // A restore chosen in the settings, applied before anything reads the
+    // files it replaces.
+    let restored = apply_pending_restore();
 
     // Create tokio runtime BEFORE GTK app - it needs to live for the entire program
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -81,6 +86,7 @@ fn main() -> glib::ExitCode {
 
         // Create and setup main window
         let main_window = MainWindow::new(app);
+        let window = main_window.window();
         main_window.setup(
             settings_service,
             api_service,
@@ -89,7 +95,44 @@ fn main() -> glib::ExitCode {
             settings,
             Arc::clone(&rt_clone),
         );
+        if let Some((ok, text)) = &restored {
+            ui::show_restore_report(&window, *ok, text);
+        }
     });
 
-    app.run()
+    let code = app.run();
+    if services::backup::restart_requested() {
+        // argv[0], not current_exe(): after a package update that is the
+        // replaced file. GTK released the app's D-Bus name by now, so the
+        // new process becomes the app instead of handing over to this one.
+        if let Some(exe) = std::env::args_os().next() {
+            let err = std::process::Command::new(exe).exec();
+            eprintln!("Restart failed: {err}");
+        }
+    }
+    code
+}
+
+/// `(succeeded, what happened)` when a restore was waiting.
+fn apply_pending_restore() -> Option<(bool, String)> {
+    let service = SettingsService::new().ok()?;
+    if !services::backup::has_pending(service.config_dir()) {
+        return None;
+    }
+    let locations = service.backup_locations(&service.load());
+    let result = services::backup::apply_pending(
+        &locations,
+        &service.default_overlay_dir(),
+        &service.backup_dir(),
+    );
+    Some(match result {
+        Ok(text) => {
+            tracing::info!("Backup restored: {text}");
+            (true, text)
+        }
+        Err(e) => {
+            tracing::error!("Backup not restored: {e:#}");
+            (false, format!("{e:#}"))
+        }
+    })
 }
