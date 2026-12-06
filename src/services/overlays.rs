@@ -296,13 +296,37 @@ pub(crate) mod tests {
         )
     }
 
-    /// The fixture templates, read only: one folder for every test run, so
-    /// tests that only read need no folder of their own. Tests that change
-    /// files use [`library_in`] with a [`TempDir`].
+    /// Two templates: one for Kickertool and Frei in sets, one for MTFV and
+    /// Frei races.
+    const FIXTURE: [(&str, &str); 2] = [
+        (
+            "player_overlay.html",
+            r#"<html><head><meta name="tfc:name" content="Turnier Einzel">
+<meta name="tfc:sources" content="kickertool manual">
+<meta name="tfc:format" content="sets"></head>
+<body><div>{{teamA}} {{scoreA}}</div></body></html>"#,
+        ),
+        (
+            "mtfv_race_42.html",
+            r#"<html><head><meta name="tfc:name" content="MTFV Race 42">
+<meta name="tfc:sources" content="mtfv manual">
+<meta name="tfc:format" content="race"></head>
+<body><div>{{teamA}} {{segmentNumber}}</div></body></html>"#,
+        ),
+    ];
+
+    /// The fixture templates, read only: tests that only read share one
+    /// folder, named after its content, so a changed fixture never meets
+    /// the files of an older one. Tests that change files use
+    /// [`library_in`] with a [`TempDir`].
     pub(crate) fn test_library() -> OverlayLibrary {
-        static FIXTURE: OnceLock<PathBuf> = OnceLock::new();
-        let dir = FIXTURE.get_or_init(|| {
-            let dir = std::env::temp_dir().join("tfc-test-overlay-fixture");
+        static DIR: OnceLock<PathBuf> = OnceLock::new();
+        let dir = DIR.get_or_init(|| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hasher = DefaultHasher::new();
+            FIXTURE.hash(&mut hasher);
+            let dir = std::env::temp_dir()
+                .join(format!("tfc-test-overlay-fixture-{:016x}", hasher.finish()));
             std::fs::create_dir_all(&dir).unwrap();
             write_fixture(&dir);
             dir
@@ -316,29 +340,14 @@ pub(crate) mod tests {
         OverlayLibrary::new(dir.path_buf())
     }
 
-    /// Two templates: one for Kickertool and Frei in sets, one for MTFV and
-    /// Frei races. Written whole and renamed into place, so a test reading
-    /// the shared folder never sees half a file.
+    /// Each file written whole and renamed into place, so a test reading the
+    /// shared folder never sees half a file.
     fn write_fixture(dir: &Path) {
-        let write = |name: &str, html: &str| {
+        for (name, html) in FIXTURE {
             let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
             std::fs::write(&tmp, html).unwrap();
             std::fs::rename(tmp, dir.join(name)).unwrap();
-        };
-        write(
-            "player_overlay.html",
-            r#"<html><head><meta name="tfc:name" content="Turnier Einzel">
-<meta name="tfc:sources" content="kickertool manual">
-<meta name="tfc:format" content="sets"></head>
-<body><div>{{teamA}} {{scoreA}}</div></body></html>"#,
-        );
-        write(
-            "mtfv_race_42.html",
-            r#"<html><head><meta name="tfc:name" content="MTFV Race 42">
-<meta name="tfc:sources" content="mtfv manual">
-<meta name="tfc:format" content="race"></head>
-<body><div>{{teamA}} {{segmentNumber}}</div></body></html>"#,
-        );
+        }
     }
 
     #[test]

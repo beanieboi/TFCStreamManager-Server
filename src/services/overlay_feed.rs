@@ -167,6 +167,7 @@ mod tests {
     use super::*;
     use crate::competition::test_support::sample_match;
     use crate::competition::{CompetitionKind, Event, Side};
+    use crate::test_support::within_2s;
 
     #[tokio::test]
     async fn the_view_follows_the_match_on_the_table() {
@@ -177,19 +178,19 @@ mod tests {
         assert_eq!(feed.competition(), None);
 
         store.replace(Some(sample_match())).await;
-        rx.wait_for(|v| v.is_some()).await.unwrap();
+        within_2s(rx.wait_for(|v| v.is_some())).await.unwrap();
         assert_eq!(feed.competition(), Some(CompetitionKind::Manual));
 
         store
             .apply(Event::Goal { side: Side::Home }, 0)
             .await
             .unwrap();
-        rx.wait_for(|v| v.as_ref().is_some_and(|v| v.fields["scoreA"] == "1"))
+        within_2s(rx.wait_for(|v| v.as_ref().is_some_and(|v| v.fields["scoreA"] == "1")))
             .await
             .unwrap();
 
         store.replace(None).await;
-        rx.wait_for(|v| v.is_none()).await.unwrap();
+        within_2s(rx.wait_for(|v| v.is_none())).await.unwrap();
     }
 
     #[tokio::test]
@@ -210,7 +211,7 @@ mod tests {
 
         feed.set_sides_swapped(true);
         assert!(feed.sides_swapped());
-        rx.wait_for(|v| score(v) == ("0".into(), "1".into()))
+        within_2s(rx.wait_for(|v| score(v) == ("0".into(), "1".into())))
             .await
             .unwrap();
         assert_eq!(
@@ -223,12 +224,12 @@ mod tests {
             .apply(Event::Goal { side: Side::Home }, 1)
             .await
             .unwrap();
-        rx.wait_for(|v| score(v) == ("0".into(), "2".into()))
+        within_2s(rx.wait_for(|v| score(v) == ("0".into(), "2".into())))
             .await
             .unwrap();
 
         feed.set_sides_swapped(false);
-        rx.wait_for(|v| score(v) == ("2".into(), "0".into()))
+        within_2s(rx.wait_for(|v| score(v) == ("2".into(), "0".into())))
             .await
             .unwrap();
     }

@@ -131,3 +131,10 @@ pub fn match_services(store: crate::services::MatchStore) -> crate::services::Ma
         trackers: Default::default(),
     }
 }
+
+/// `future`'s output, or a failed test after 2 s instead of a hanging one.
+pub async fn within_2s<F: Future>(future: F) -> F::Output {
+    tokio::time::timeout(std::time::Duration::from_secs(2), future)
+        .await
+        .expect("done within 2 s")
+}
