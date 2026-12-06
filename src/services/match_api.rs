@@ -10,21 +10,18 @@
 //! A tracker phone that counts the other team than its own setting says gets
 //! `/scoreboard` and `/intents` mirrored (see `Trackers::mirrors`).
 
+use super::sse;
 use axum::{
     Extension, Json, Router,
     extract::{ConnectInfo, Query, State},
     http::StatusCode,
-    response::{
-        IntoResponse, Response,
-        sse::{self, KeepAlive, Sse},
-    },
+    response::{IntoResponse, Response, sse::Sse},
     routing::{get, post, put},
 };
 use chrono::NaiveDate;
-use futures_util::{Stream, StreamExt, stream};
+use futures_util::Stream;
 use serde::Deserialize;
 use serde_json::json;
-use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::{RwLock, watch};
@@ -150,28 +147,12 @@ async fn get_scoreboard(State(state): State<Arc<ApiState>>, client: Client) -> R
 }
 
 /// One `scoreboard` event with the current state on connect, then one per
-/// change. `null` means no match day is loaded.
-async fn events(
-    State(state): State<Arc<ApiState>>,
-) -> Sse<impl Stream<Item = Result<sse::Event, Infallible>>> {
-    let updates = stream::unfold(
-        (state.store.subscribe(), true),
-        |(mut rx, first)| async move {
-            if !first {
-                rx.changed().await.ok()?;
-            }
-            let data = serde_json::to_string(&*rx.borrow_and_update()).ok()?;
-            Some((
-                Ok(sse::Event::default().event("scoreboard").data(data)),
-                (rx, false),
-            ))
-        },
-    );
-    let mut shutdown = state.shutdown.clone();
-    let stopped = async move {
-        let _ = shutdown.wait_for(|stop| *stop).await;
-    };
-    Sse::new(updates.take_until(stopped)).keep_alive(KeepAlive::default())
+/// change. `null` means there is no match on the table.
+async fn events(State(state): State<Arc<ApiState>>) -> Sse<impl Stream<Item = sse::Events>> {
+    let updates = sse::watch_events(state.store.subscribe(), "scoreboard", true, |v| {
+        serde_json::to_string(v).ok()
+    });
+    sse::respond(updates, state.shutdown.clone())
 }
 
 #[derive(Deserialize)]
@@ -355,6 +336,7 @@ mod tests {
     use super::*;
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
+    use futures_util::StreamExt;
     use tower::ServiceExt;
 
     use crate::competition::{

@@ -1,3 +1,4 @@
+use super::sse;
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
@@ -5,14 +6,10 @@ use axum::{
     extract::{Path, State},
     http::{StatusCode, header},
     middleware::{self, Next},
-    response::{
-        Html, IntoResponse, Response,
-        sse::{self, KeepAlive, Sse},
-    },
+    response::{Html, IntoResponse, Response, sse::Sse},
     routing::{get, post},
 };
-use futures_util::{Stream, StreamExt, stream};
-use std::convert::Infallible;
+use futures_util::{Stream, stream};
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 use tokio::sync::RwLock;
@@ -260,44 +257,23 @@ fn no_cache(response: impl IntoResponse) -> Response {
 /// `templates` when a template file was edited (every page reloads).
 async fn overlay_events(
     State(state): State<Arc<AppState>>,
-) -> Sse<impl Stream<Item = Result<sse::Event, Infallible>>> {
-    let views = stream::unfold(
-        (state.overlay.subscribe(), true),
-        |(mut rx, first)| async move {
-            if !first {
-                rx.changed().await.ok()?;
-            }
-            let data = serde_json::to_string(&*rx.borrow_and_update()).ok()?;
-            Some((
-                Ok(sse::Event::default().event("overlay").data(data)),
-                (rx, false),
-            ))
-        },
+) -> Sse<impl Stream<Item = sse::Events>> {
+    let overlay = &state.overlay;
+    let views = sse::watch_events(overlay.subscribe(), "overlay", true, |v| {
+        serde_json::to_string(v).ok()
+    });
+    // An event without data is not dispatched by EventSource.
+    let reloads = sse::watch_events(
+        overlay.subscribe_selected_template(),
+        "reload",
+        false,
+        |id| Some(id.clone().unwrap_or_else(|| "-".into())),
     );
-    let mut selected = state.overlay.subscribe_selected_template();
-    selected.borrow_and_update();
-    let reloads = stream::unfold(selected, |mut rx| async move {
-        rx.changed().await.ok()?;
-        // An event without data is not dispatched by EventSource.
-        let id = rx.borrow_and_update().clone().unwrap_or_else(|| "-".into());
-        Some((Ok(sse::Event::default().event("reload").data(id)), rx))
+    let edits = sse::watch_events(overlay.subscribe_templates(), "templates", false, |f| {
+        Some(f.to_string())
     });
-    let mut templates = state.overlay.subscribe_templates();
-    templates.borrow_and_update();
-    let edits = stream::unfold(templates, |mut rx| async move {
-        rx.changed().await.ok()?;
-        let fingerprint = rx.borrow_and_update().to_string();
-        Some((
-            Ok(sse::Event::default().event("templates").data(fingerprint)),
-            rx,
-        ))
-    });
-    let mut shutdown = state.shutdown.clone();
-    let stopped = async move {
-        let _ = shutdown.wait_for(|stop| *stop).await;
-    };
     let events = stream::select(stream::select(views, reloads), edits);
-    Sse::new(events.take_until(stopped)).keep_alive(KeepAlive::default())
+    sse::respond(events, state.shutdown.clone())
 }
 
 fn overlay_not_found() -> Response {
@@ -386,6 +362,7 @@ mod tests {
     use crate::services::MatchStore;
     use axum::body::to_bytes;
     use axum::http::Request;
+    use futures_util::StreamExt;
     use tower::ServiceExt;
 
     fn test_app(overlay: OverlayFeed, settings: Settings) -> Router {

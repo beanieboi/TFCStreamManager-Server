@@ -8,6 +8,7 @@ mod overlay_feed;
 pub(crate) mod overlays;
 mod service_discovery;
 mod settings;
+mod sse;
 mod table_monitor;
 pub(crate) mod trackers;
 mod web_server;
