@@ -28,7 +28,7 @@ jobs:
       - name: Install build dependencies
         run: pacman -Syu --noconfirm --needed git rust gtk4 dbus pkgconf github-cli
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       # Arch updates Rust often; a new compiler starts a new cache.
       - name: Read the Rust version
@@ -37,7 +37,7 @@ jobs:
 
       # Downloaded crates and the build output, so a release recompiles only
       # what changed. Inside the workspace, so the builder user owns it.
-      - uses: actions/cache@v6
+      - uses: actions/cache@v6.1.0
         with:
           path: |
             .cache/cargo/registry
@@ -68,7 +68,7 @@ jobs:
             makepkg --noconfirm --nocheck
           ls -l *.pkg.tar.zst
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: pacman-package
           path: packaging/*.pkg.tar.zst

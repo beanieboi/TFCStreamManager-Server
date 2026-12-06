@@ -9,7 +9,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev pkg-config libdbus-1-dev desktop-file-utils
@@ -18,7 +18,7 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
 
       - name: Validate the desktop file
         run: desktop-file-validate packaging/*.desktop
