@@ -301,6 +301,26 @@ mod tests {
     }
 
     #[test]
+    fn a_set_is_a_score_and_the_end_is_logged_once() {
+        use crate::competition::MatchFormat;
+        use crate::competition::test_support::{apply, frei, won};
+        let (_tmp, log, file) = log_at_noon("match-log-finished");
+        let mut m = frei(MatchFormat::Sets {}, false);
+        log.called(&m, &m.scoreboard());
+        won(&mut m, Side::Away);
+        log.changed(&m, &m.scoreboard());
+        apply(&mut m, Event::Finish).unwrap();
+        log.changed(&m, &m.scoreboard());
+        log.changed(&m, &m.scoreboard());
+
+        let got = lines(&file);
+        let events: Vec<_> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
+        assert_eq!(events, ["called", "score", "finished"]);
+        assert_eq!(got[1]["sets"], json!([0, 1]), "the goals did not change");
+        assert_eq!(got[2]["finished"], true);
+    }
+
+    #[test]
     fn changes_before_a_call_are_not_logged() {
         let tmp = TempDir::new("match-log-uncalled");
         let dir = tmp.join("log");

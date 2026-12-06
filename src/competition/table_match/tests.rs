@@ -467,6 +467,17 @@ fn timeouts_start_again_in_the_next_set_of_a_league_game() {
 }
 
 #[test]
+fn timeouts_start_again_in_the_next_segment_of_a_race() {
+    let mut m = with_modus(Format::mtfv_race(), LANDESLIGA);
+    timeout(&mut m, Side::Away).unwrap();
+    play_unit(&mut m, 5, 0);
+    assert_eq!(timeouts(&m), (0, 1), "within the segment");
+    goal(&mut m, Side::Home);
+    assert_eq!(m.scoreboard().segment, Some((2, 7)));
+    assert_eq!(timeouts(&m), (0, 0));
+}
+
+#[test]
 fn no_timeouts_after_the_match() {
     let mut m = frei(MatchFormat::Sets {}, false);
     apply(&mut m, Event::Finish).unwrap();

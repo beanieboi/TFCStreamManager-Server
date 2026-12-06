@@ -340,13 +340,106 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::competition::{
-        Competition, Format, Labels, TableMatch, parse_modus, test_support::team,
+        Competition, Format, Labels, TableMatch, parse_modus,
+        test_support::{sample_match, team},
     };
 
     fn app() -> (Router, MatchStore, watch::Sender<bool>) {
         let store = MatchStore::in_memory();
         let (tx, rx) = watch::channel(false);
         (router(match_services(store.clone()), rx), store, tx)
+    }
+
+    const SEASON: &str = include_str!("../../tests/fixtures/mtfv/season.json");
+
+    /// The API with mtfv.de on a local port, answering every request with
+    /// `season`, or with a 500 without one. The day's race: to 36 in sixes.
+    async fn with_mtfv(season: Option<&'static str>) -> (Router, MatchStore) {
+        use axum::response::IntoResponse;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let fake = Router::new().fallback(move || async move {
+            match season {
+                Some(body) => body.into_response(),
+                None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, fake).await });
+
+        let store = MatchStore::in_memory();
+        let settings = crate::services::Settings {
+            race_target: 36,
+            race_segment: 6,
+            ..Default::default()
+        };
+        let services = MatchServices {
+            mtfv: Arc::new(MtfvClient::with_base_url(&url).unwrap()),
+            settings: Arc::new(tokio::sync::RwLock::new(settings)),
+            ..match_services(store.clone())
+        };
+        let (tx, rx) = watch::channel(false);
+        std::mem::forget(tx);
+        (router(services, rx), store)
+    }
+
+    #[tokio::test]
+    async fn a_begegnung_goes_on_the_table_with_the_days_race() {
+        let (app, store) = with_mtfv(Some(SEASON)).await;
+        let start = json!({"veranstaltung_id": 71, "begegnung_id": 3080});
+        let (status, body) = call(&app, "POST", "/match", Some(start)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body["competition"], "mtfv");
+        assert_eq!(body["labels"]["tournament"], "Landesliga");
+        let m = store.current().await.unwrap();
+        assert!(
+            matches!(
+                m.format,
+                Format::Race {
+                    target: 36,
+                    segment: 6,
+                    ..
+                }
+            ),
+            "{:?}",
+            m.format
+        );
+    }
+
+    #[tokio::test]
+    async fn fixtures_of_a_day() {
+        let (app, _) = with_mtfv(Some(SEASON)).await;
+        let (status, body) = call(&app, "GET", "/mtfv/fixtures?date=2026-04-18", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let fixtures = body.as_array().unwrap();
+        assert!(!fixtures.is_empty());
+        assert!(
+            fixtures
+                .iter()
+                .all(|f| f["time"].as_str().unwrap().starts_with("2026-04-18"))
+        );
+        assert!(fixtures.iter().any(|f| f["begegnung_id"] == 3079));
+    }
+
+    /// No match is touched when the Begegnung cannot be loaded.
+    #[tokio::test]
+    async fn a_begegnung_that_cannot_be_loaded() {
+        let cases = [
+            (Some(SEASON), 99, 3080, StatusCode::NOT_FOUND),
+            (Some(SEASON), 71, 1, StatusCode::UNPROCESSABLE_ENTITY),
+            (None, 71, 3080, StatusCode::BAD_GATEWAY),
+        ];
+        for (season, league, begegnung, expected) in cases {
+            let (app, store) = with_mtfv(season).await;
+            store.replace(Some(sample_match())).await;
+            let start = json!({"veranstaltung_id": league, "begegnung_id": begegnung});
+            let (status, body) = call(&app, "POST", "/match", Some(start)).await;
+            assert_eq!(status, expected, "{league}/{begegnung}: {body}");
+            assert!(body["error"].is_string());
+            assert_eq!(store.current().await.unwrap(), sample_match());
+        }
+        let (app, _) = with_mtfv(None).await;
+        let (status, _) = call(&app, "GET", "/mtfv/fixtures", None).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
     }
 
     async fn load(store: &MatchStore) {

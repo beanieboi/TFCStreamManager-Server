@@ -138,3 +138,64 @@ pub async fn take_readings(trackers: &Trackers, store: &MatchStore) {
         Err(e) => tracing::debug!("Tracker readings not taken: {e}"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::competition::test_support::{apply, frei, with_modus};
+    use crate::competition::{Format, MatchFormat};
+
+    fn counters(m: &TableMatch) -> [(u16, u16); 3] {
+        let sb = m.scoreboard();
+        [
+            (sb.home.score, sb.away.score),
+            sets_of(&sb).unwrap_or_default(),
+            (sb.home.timeouts, sb.away.timeouts),
+        ]
+    }
+
+    #[test]
+    fn only_the_wanted_counters_change() {
+        let mut m = frei(MatchFormat::Sets {}, false);
+        apply(&mut m, Event::Correct { home: 3, away: 2 }).unwrap();
+        let wanted = Wanted {
+            goals: (None, Some(5)),
+            timeouts: (Some(1), None),
+            ..Default::default()
+        };
+        assert!(wanted.differs(&m.scoreboard()));
+        wanted.correct(&mut m);
+        assert_eq!(counters(&m), [(3, 5), (0, 0), (1, 0)]);
+        assert!(!wanted.differs(&m.scoreboard()));
+        let revision = m.revision();
+        wanted.correct(&mut m);
+        assert_eq!(m.revision(), revision, "nothing to correct, no event");
+    }
+
+    /// An MTFV set league derives its sets; the phone's timeouts count all
+    /// the same.
+    #[test]
+    fn refused_sets_still_let_the_timeouts_through() {
+        let mut m = with_modus(Format::mtfv_sets(), "D1D1,D1D1");
+        let wanted = Wanted {
+            sets: (Some(1), None),
+            timeouts: (Some(2), None),
+            ..Default::default()
+        };
+        wanted.correct(&mut m);
+        assert_eq!(counters(&m), [(0, 0), (0, 0), (2, 0)]);
+    }
+
+    #[test]
+    fn a_race_has_no_sets_to_compare() {
+        let m = with_modus(
+            Format::mtfv_race(),
+            crate::competition::test_support::LANDESLIGA,
+        );
+        let wanted = Wanted {
+            sets: (Some(1), Some(1)),
+            ..Default::default()
+        };
+        assert!(!wanted.differs(&m.scoreboard()));
+    }
+}
