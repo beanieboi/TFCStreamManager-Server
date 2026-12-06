@@ -21,19 +21,19 @@ cargo build --release
 ### Dependencies (Debian/Ubuntu)
 
 ```bash
-sudo apt install libgtk-4-dev libssl-dev pkg-config libdbus-1-dev
+sudo apt install libgtk-4-dev pkg-config libdbus-1-dev
 ```
 
 ### Dependencies (Fedora)
 
 ```bash
-sudo dnf install gtk4-devel openssl-devel dbus-devel
+sudo dnf install gtk4-devel dbus-devel
 ```
 
 ### Dependencies (Arch)
 
 ```bash
-sudo pacman -S gtk4 openssl dbus
+sudo pacman -S gtk4 dbus
 ```
 
 ## Technology Stack
@@ -44,6 +44,16 @@ sudo pacman -S gtk4 openssl dbus
 - **HTTP Client:** Reqwest
 - **Service Discovery:** mdns-sd
 - **Secret Storage:** keyring (Secret Service)
+
+## Releasing
+
+```sh
+just release 1.3.0
+```
+
+bumps the version in `Cargo.toml`, commits, tags `v1.3.0` and pushes. On the tag, CI (`.github/workflows/build.yml`) builds the pacman package in an Arch container from `packaging/PKGBUILD`, attaches it to the release and adds it to the pacman repository, the release `repo` (`tfc.db`, current package only). The tag must match `Cargo.toml`.
+
+`packaging/` also has the desktop file and the icon; their name is the app id `com.benfritsch.TFCStreamManager`, which Plasma uses to match the window to its icon. `just package` builds the package on an Arch machine; "Run workflow" on the Build workflow builds it without releasing (artifact `pacman-package`).
 
 ## Running Tests
 

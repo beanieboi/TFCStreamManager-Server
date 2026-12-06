@@ -18,11 +18,31 @@ A Linux desktop application for managing streaming overlays for table football (
 - **Customizable Templates** - HTML and CSS with `{{placeholders}}`, updated live over SSE
 - **Logging** - Everything is logged to a file; the "Debug" window shows its tail live
 
-## Requirements
+## Installation (Arch, CachyOS)
 
-- Linux with GTK4 libraries
+Packages are built by CI for every release and served as a pacman repository from the GitHub release `repo`. Once, add it to `/etc/pacman.conf`:
 
-For building from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
+```ini
+[tfc]
+SigLevel = Optional TrustAll
+Server = https://github.com/beanieboi/TFCStreamManager-Server/releases/download/repo
+```
+
+then install:
+
+```sh
+sudo pacman -Sy tfc-stream-manager
+```
+
+The package brings the app's menu entry and icon. Updates come with the system: `sudo pacman -Syu`. A running app keeps its version until it is started again, so update after a match day, not during one. To go back to an earlier version, from pacman's cache or a release:
+
+```sh
+sudo pacman -U /var/cache/pacman/pkg/tfc-stream-manager-1.2.0-1-x86_64.pkg.tar.zst
+```
+
+The packages are not signed; HTTPS to GitHub is what they rely on.
+
+Other Linux distributions: GTK4 libraries, and the binary from the package (`usr/bin/tfc_stream_manager`) or built from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Usage
 
