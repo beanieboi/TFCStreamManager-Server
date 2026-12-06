@@ -1,48 +1,88 @@
 //! A log of the matches on the table, for cutting the stream recording into
 //! games afterwards (`streamcutter plan`). One JSON object per line, appended
-//! to `matches-YYYY-MM-DD.jsonl` (local date):
+//! to `matches-YYYY-MM-DD.jsonl` (local date). Every line is complete on its
+//! own: it carries the whole state of the match after the event, so a reader
+//! never has to look back.
 //!
-//! - `called`: a new match is on the table, with its labels and teams.
+//! - `called`: a new match is on the table.
 //! - `restored`: the match on the table after a restart of the server; the
 //!   same match as before if its `match` key is the same.
-//! - `score`: goals and sets after every change of either.
+//! - `score`: goals or sets changed.
 //! - `finished`: the match has an outcome.
-//! - `cleared`: the table was cleared.
+//! - `setup`: anything else changed: teams, players, labels, the game.
+//! - `cleared`: the table was cleared; the state is that of the match that
+//!   was on it.
 //!
-//! Every line has `time` (RFC 3339, local offset, milliseconds) and `event`.
-//! Writing is best effort: a failure is logged and the match goes on.
+//! Every line has `time` (RFC 3339, local offset, milliseconds), `event`,
+//! `match` (the key, see [`match_key`]), the labels (`tournament`, `round`,
+//! `group`, `discipline`, `table`), `home` and `away` with their `players`,
+//! `goals` and `sets` (current set and game; in a race the totals), `points`
+//! (sets or games won over the match; in a race the totals), `game` (the
+//! current game, 1-based, and how many) and `finished`. Writing is best
+//! effort: a failure is logged and the match goes on.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::{DateTime, Local, SecondsFormat};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::competition::{Competition, Scoreboard, TableMatch};
+use crate::competition::{Competition, Scoreboard, SideView, TableMatch};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Counters {
+/// The state of the match as a line shows it, without `time` and `event`.
+#[derive(Debug, Clone, PartialEq)]
+struct State {
     goals: (u16, u16),
     sets: (u16, u16),
     finished: bool,
+    fields: Map<String, Value>,
 }
 
-impl Counters {
-    fn of(sb: &Scoreboard) -> Self {
-        let sets = |s: &crate::competition::SideView| s.game_sets.unwrap_or(s.match_points);
+impl State {
+    fn of(table_match: &TableMatch, sb: &Scoreboard) -> Self {
+        let sets = |s: &SideView| s.game_sets.unwrap_or(s.match_points);
+        let players = |s: &SideView| {
+            s.players
+                .iter()
+                .map(|p| p.display_name())
+                .collect::<Vec<_>>()
+        };
+        let goals = (sb.home.score, sb.away.score);
+        let sets = (sets(&sb.home), sets(&sb.away));
+        let finished = sb.outcome.is_some();
+        let l = &sb.labels;
+        let Value::Object(fields) = json!({
+            "match": match_key(&table_match.competition),
+            "tournament": l.tournament,
+            "round": l.round,
+            "group": l.group,
+            "discipline": l.discipline,
+            "table": l.table,
+            "home": sb.home.team,
+            "away": sb.away.team,
+            "players": [players(&sb.home), players(&sb.away)],
+            "goals": [goals.0, goals.1],
+            "sets": [sets.0, sets.1],
+            "points": [sb.home.match_points, sb.away.match_points],
+            "game": [sb.unit.game, sb.unit.games],
+            "finished": finished,
+        }) else {
+            unreachable!("an object")
+        };
         Self {
-            goals: (sb.home.score, sb.away.score),
-            sets: (sets(&sb.home), sets(&sb.away)),
-            finished: sb.outcome.is_some(),
+            goals,
+            sets,
+            finished,
+            fields,
         }
     }
 }
 
 pub struct MatchLog {
     dir: PathBuf,
-    /// The counters last logged, to log only changes.
-    last: Mutex<Option<Counters>>,
+    /// The state last logged, to log only changes.
+    last: Mutex<Option<State>>,
     #[cfg(test)]
     now: Mutex<Option<DateTime<Local>>>,
 }
@@ -59,57 +99,45 @@ impl MatchLog {
 
     /// `sb` is the scoreboard of `table_match`, which the caller has at hand.
     pub fn called(&self, table_match: &TableMatch, sb: &Scoreboard) {
-        self.start("called", table_match, sb);
+        self.start("called", State::of(table_match, sb));
     }
 
     pub fn restored(&self, table_match: &TableMatch, sb: &Scoreboard) {
-        self.start("restored", table_match, sb);
+        self.start("restored", State::of(table_match, sb));
     }
 
     pub fn cleared(&self) {
-        *self.lock() = None;
-        self.write(json!({ "event": "cleared" }));
+        let last = self.lock().take();
+        let fields = last.map(|s| s.fields).unwrap_or_default();
+        self.write("cleared", &fields);
     }
 
-    /// Logs the score and the outcome, if either changed.
-    pub fn changed(&self, sb: &Scoreboard) {
-        let now = Counters::of(sb);
-        let before = self.lock().replace(now);
-        let Some(before) = before else {
+    /// Logs a change of the score, the outcome or anything else shown, if
+    /// there is one.
+    pub fn changed(&self, table_match: &TableMatch, sb: &Scoreboard) {
+        let now = State::of(table_match, sb);
+        let Some(before) = self.lock().replace(now.clone()) else {
             return;
         };
-        if (now.goals, now.sets) != (before.goals, before.sets) {
-            self.write(json!({
-                "event": "score",
-                "goals": [now.goals.0, now.goals.1],
-                "sets": [now.sets.0, now.sets.1],
-            }));
+        let score = (now.goals, now.sets) != (before.goals, before.sets);
+        let finished = now.finished && !before.finished;
+        if score {
+            self.write("score", &now.fields);
         }
-        if now.finished && !before.finished {
-            self.write(json!({ "event": "finished" }));
+        if finished {
+            self.write("finished", &now.fields);
+        }
+        if !score && !finished && now.fields != before.fields {
+            self.write("setup", &now.fields);
         }
     }
 
-    fn start(&self, event: &str, table_match: &TableMatch, sb: &Scoreboard) {
-        let counters = Counters::of(sb);
-        *self.lock() = Some(counters);
-        let l = &table_match.labels;
-        self.write(json!({
-            "event": event,
-            "match": match_key(&table_match.competition),
-            "tournament": l.tournament,
-            "round": l.round,
-            "group": l.group,
-            "discipline": l.discipline,
-            "table": l.table,
-            "home": table_match.home.name,
-            "away": table_match.away.name,
-            "goals": [counters.goals.0, counters.goals.1],
-            "sets": [counters.sets.0, counters.sets.1],
-        }));
+    fn start(&self, event: &str, state: State) {
+        self.write(event, &state.fields);
+        *self.lock() = Some(state);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Counters>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<State>> {
         self.last.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -121,12 +149,16 @@ impl MatchLog {
         Local::now()
     }
 
-    fn write(&self, mut entry: Value) {
+    fn write(&self, event: &str, fields: &Map<String, Value>) {
         let time = self.time();
-        let mut line = json!({ "time": time.to_rfc3339_opts(SecondsFormat::Millis, false) });
-        line.as_object_mut()
-            .unwrap()
-            .append(entry.as_object_mut().unwrap());
+        let mut line = Map::new();
+        line.insert(
+            "time".into(),
+            time.to_rfc3339_opts(SecondsFormat::Millis, false).into(),
+        );
+        line.insert("event".into(), event.into());
+        line.extend(fields.clone());
+        let line = Value::Object(line);
         let path = self.path(&time);
         if let Err(e) = append(&path, &line) {
             tracing::warn!("Failed to write the match log {}: {}", path.display(), e);
@@ -191,32 +223,83 @@ mod tests {
             .collect()
     }
 
+    fn at_noon(log: &MatchLog) -> DateTime<Local> {
+        let t = Local.with_ymd_and_hms(2026, 12, 6, 12, 0, 0).unwrap();
+        *log.now.lock().unwrap() = Some(t);
+        t
+    }
+
     #[test]
     fn logs_calls_and_changes_only() {
         let dir = temp_dir("changes");
         let log = MatchLog::new(dir.clone());
-        let t = Local.with_ymd_and_hms(2026, 12, 6, 14, 3, 12).unwrap();
-        *log.now.lock().unwrap() = Some(t);
+        let t = at_noon(&log);
 
         let mut table_match = sample_match();
         log.called(&table_match, &table_match.scoreboard());
-        log.changed(&table_match.scoreboard()); // nothing changed
+        log.changed(&table_match, &table_match.scoreboard()); // nothing changed
         table_match
             .apply(Event::Goal { side: Side::Away }, 0)
             .unwrap();
-        log.changed(&table_match.scoreboard());
+        log.changed(&table_match, &table_match.scoreboard());
         log.cleared();
 
         let got = lines(&dir.join("matches-2026-12-06.jsonl"));
         let events: Vec<_> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
         assert_eq!(events, ["called", "score", "cleared"]);
-        assert_eq!(got[0]["match"], "manual");
-        assert_eq!(got[0]["home"], table_match.home.name);
         assert_eq!(
             got[0]["time"],
             t.to_rfc3339_opts(SecondsFormat::Millis, false)
         );
         assert_eq!(got[1]["goals"], json!([0, 1]));
+        assert_eq!(got[2]["goals"], json!([0, 1]), "cleared: the last state");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn every_line_is_complete() {
+        let dir = temp_dir("complete");
+        let log = MatchLog::new(dir.clone());
+        at_noon(&log);
+
+        let mut table_match = sample_match();
+        log.called(&table_match, &table_match.scoreboard());
+        table_match
+            .apply(Event::Goal { side: Side::Home }, 0)
+            .unwrap();
+        log.changed(&table_match, &table_match.scoreboard());
+
+        let got = lines(&dir.join("matches-2026-12-06.jsonl"));
+        let keys = |l: &Value| {
+            let mut k: Vec<_> = l.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&got[0]), keys(&got[1]));
+        assert_eq!(got[1]["match"], "manual");
+        assert_eq!(got[1]["home"], table_match.home.name);
+        assert_eq!(got[1]["tournament"], "Test");
+        assert_eq!(got[1]["game"], json!([1, 2]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn names_entered_later_are_logged_as_setup() {
+        let dir = temp_dir("setup");
+        let log = MatchLog::new(dir.clone());
+        at_noon(&log);
+
+        let mut table_match = sample_match();
+        log.called(&table_match, &table_match.scoreboard());
+        table_match
+            .set_setup(None, Some("Blau".into()), None, 0)
+            .unwrap();
+        log.changed(&table_match, &table_match.scoreboard());
+
+        let got = lines(&dir.join("matches-2026-12-06.jsonl"));
+        let events: Vec<_> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
+        assert_eq!(events, ["called", "setup"]);
+        assert_eq!(got[1]["home"], "Blau");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -224,7 +307,8 @@ mod tests {
     fn changes_before_a_call_are_not_logged() {
         let dir = temp_dir("uncalled");
         let log = MatchLog::new(dir.clone());
-        log.changed(&sample_match().scoreboard());
+        let table_match = sample_match();
+        log.changed(&table_match, &table_match.scoreboard());
         assert!(!dir.exists());
     }
 
@@ -235,27 +319,28 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let state = dir.join("table_match.json");
         let log_dir = dir.join("log");
+        // A fixed time, so both runs write the same file even across
+        // midnight.
+        let open = || {
+            let log = MatchLog::new(log_dir.clone());
+            at_noon(&log);
+            MatchStore::open(state.clone(), Some(log))
+        };
 
-        let store = MatchStore::open(state.clone(), Some(MatchLog::new(log_dir.clone())));
+        let store = open();
         store.replace(Some(sample_match())).await;
         store
             .apply(Event::Goal { side: Side::Home }, 0)
             .await
             .unwrap();
         drop(store);
-        let store = MatchStore::open(state, Some(MatchLog::new(log_dir.clone())));
+        let store = open();
         store
             .apply(Event::Goal { side: Side::Home }, 1)
             .await
             .unwrap();
 
-        let file = std::fs::read_dir(&log_dir)
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        let got = lines(&file);
+        let got = lines(&log_dir.join("matches-2026-12-06.jsonl"));
         let events: Vec<_> = got.iter().map(|l| l["event"].as_str().unwrap()).collect();
         assert_eq!(events, ["called", "score", "restored", "score"]);
         assert_eq!(got[2]["goals"], json!([1, 0]));

@@ -258,8 +258,8 @@ impl MatchStore {
             events => Some(serde_json::to_value(events).unwrap_or_default()),
         };
         let scoreboard = self.commit(&guard).expect("a match is on the table");
-        if let Some(log) = &self.inner.log {
-            log.changed(&scoreboard);
+        if let (Some(log), Some(table_match)) = (&self.inner.log, guard.as_ref()) {
+            log.changed(table_match, &scoreboard);
         }
         if let Some(action) = action {
             self.record(action, None, Some(&scoreboard));
