@@ -163,10 +163,17 @@ mod tests {
     use crate::competition::test_support::sample_match;
     use crate::competition::{Event, Side};
     use crate::services::MatchStore;
-    use crate::test_support::call;
+    use crate::test_support::{TempDir, call};
 
-    #[tokio::test]
-    async fn shows_the_match_its_changes_and_stores_feedback() {
+    /// The debug API on a match with one goal for away, made by "test",
+    /// and its feedback file.
+    struct Fixture {
+        app: Router,
+        feedback: PathBuf,
+        _dir: TempDir,
+    }
+
+    async fn fixture() -> Fixture {
         let store = MatchStore::in_memory();
         store.replace(Some(sample_match())).await;
         crate::services::match_store::ORIGIN
@@ -176,39 +183,69 @@ mod tests {
             )
             .await
             .unwrap();
-        let overlay = OverlayFeed::new(store, "/nonexistent".into());
-        let dir = crate::test_support::TempDir::new("debug");
+        let dir = TempDir::new("debug");
         let feedback = dir.join("feedback.jsonl");
         let app = api(DebugState {
-            overlay,
+            overlay: OverlayFeed::new(store, "/nonexistent".into()),
             trackers: Trackers::default(),
             feedback: feedback.clone(),
         });
+        Fixture {
+            app,
+            feedback,
+            _dir: dir,
+        }
+    }
 
-        let (status, body) = call(&app, "GET", "/debug", None).await;
+    fn report() -> Value {
+        json!({ "home": { "goals": 0 }, "away": { "goals": 2 }, "note": "B scored twice" })
+    }
+
+    #[tokio::test]
+    async fn shows_the_match_and_the_overlay() {
+        let f = fixture().await;
+        let (status, body) = call(&f.app, "GET", "/debug", None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["match"]["away"]["goals"], 1);
         assert_eq!(body["overlay"]["sides_swapped"], false);
+    }
+
+    #[tokio::test]
+    async fn shows_the_latest_changes_first_with_who_made_them() {
+        let f = fixture().await;
+        let (_, body) = call(&f.app, "GET", "/debug", None).await;
         let latest = &body["activity"][0];
         assert_eq!(latest["origin"], "test");
         assert_eq!(latest["action"][0]["type"], "goal");
-        assert_eq!(latest["away"][0], 1);
+        assert_eq!(latest["away"][0], 1, "goals afterwards");
         assert!(body["activity"][1]["action"]["new_match"].is_string());
+    }
 
-        let report =
-            json!({ "home": { "goals": 0 }, "away": { "goals": 2 }, "note": "B scored twice" });
-        let (status, _) = call(&app, "POST", "/debug/feedback", Some(report.clone())).await;
+    #[tokio::test]
+    async fn feedback_is_stored_with_a_snapshot() {
+        let f = fixture().await;
+        let (status, _) = call(&f.app, "POST", "/debug/feedback", Some(report())).await;
         assert_eq!(status, StatusCode::CREATED);
-        let line = std::fs::read_to_string(&feedback).unwrap();
+        let line = std::fs::read_to_string(&f.feedback).unwrap();
         let saved: Value = serde_json::from_str(line.trim()).unwrap();
-        assert_eq!(saved["feedback"], report);
+        assert_eq!(saved["feedback"], report());
         assert_eq!(saved["snapshot"]["match"]["away"]["goals"], 1);
+    }
 
-        let (_, body) = call(&app, "GET", "/debug", None).await;
+    #[tokio::test]
+    async fn feedback_is_listed_without_its_snapshot() {
+        let f = fixture().await;
+        call(&f.app, "POST", "/debug/feedback", Some(report())).await;
+        let (_, body) = call(&f.app, "GET", "/debug", None).await;
         assert_eq!(body["feedback"][0]["feedback"]["note"], "B scored twice");
         assert!(body["feedback"][0].get("snapshot").is_none());
+    }
 
-        let (status, _) = call(&app, "POST", "/debug/feedback", Some(json!([1, 2]))).await;
+    #[tokio::test]
+    async fn feedback_must_be_an_object() {
+        let f = fixture().await;
+        let (status, _) = call(&f.app, "POST", "/debug/feedback", Some(json!([1, 2]))).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!f.feedback.exists());
     }
 }
