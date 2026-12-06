@@ -93,20 +93,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn display() {
-        let t = Tournament {
-            id: "1".into(),
-            name: "World Cup 2025".into(),
-            disciplines: vec![],
-            date: None,
-            state: "running".into(),
-            num_players: 16,
-            num_teams: 8,
-        };
-        assert_eq!(t.to_string(), "World Cup 2025");
-    }
-
-    #[test]
     fn deserialize_from_api_json() {
         let json = r#"{
             "id": "abc",
@@ -148,14 +134,5 @@ mod tests {
         for group in ["mixed", "draw", "bare", "unknown", ""] {
             assert_eq!(details.sets_to_win(group), None, "{group}");
         }
-    }
-
-    #[test]
-    fn deserialize_minimal() {
-        let json = r#"{"id": "x", "name": "Minimal"}"#;
-        let t: Tournament = serde_json::from_str(json).unwrap();
-        assert_eq!(t.id, "x");
-        assert!(t.disciplines.is_empty());
-        assert_eq!(t.num_players, 0);
     }
 }

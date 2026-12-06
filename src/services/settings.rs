@@ -39,7 +39,7 @@ const KEYRING_TARGET: &str = "default";
 const KEYRING_SERVICE: &str = "TFCStreamManager";
 const KEYRING_USERNAME: &str = "api_key";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_port")]
     pub port: u16,
@@ -363,25 +363,6 @@ mod tests {
     }
 
     #[test]
-    fn default_settings() {
-        let s = Settings::default();
-        assert_eq!(s.port, 8080);
-        assert_eq!(s.refresh_interval, 30);
-    }
-
-    #[test]
-    fn deserialize_full() {
-        let json = r#"{
-            "port": 9090,
-            "refresh_interval": 15,
-            "show_sets": false
-        }"#;
-        let s: Settings = serde_json::from_str(json).unwrap();
-        assert_eq!(s.port, 9090);
-        assert_eq!(s.refresh_interval, 15);
-    }
-
-    #[test]
     fn race_games_follow_the_segments() {
         let mut s = Settings::default();
         assert_eq!(s.race_segments(), 7);
@@ -399,11 +380,15 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_empty_uses_defaults() {
-        let json = r#"{}"#;
-        let s: Settings = serde_json::from_str(json).unwrap();
-        assert_eq!(s.port, 8080);
-        assert_eq!(s.refresh_interval, 30);
+    fn missing_fields_take_the_defaults_and_unknown_ones_are_ignored() {
+        let s: Settings = serde_json::from_str(r#"{"port": 9090, "gone": true}"#).unwrap();
+        assert_eq!(
+            s,
+            Settings {
+                port: 9090,
+                ..Settings::default()
+            }
+        );
     }
 
     #[test]
@@ -421,12 +406,6 @@ mod tests {
             tracker_home_end: "B".into(),
         };
         let json = serde_json::to_string(&s).unwrap();
-        let s2: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(s2.tracker_home_end, "B");
-        assert_eq!(s2.overlay_dir, s.overlay_dir);
-        assert_eq!(s2.competition, s.competition);
-        assert_eq!((s2.race_target, s2.race_segment), (30, 5));
-        assert_eq!(s2.port, 3000);
-        assert_eq!(s2.refresh_interval, 5);
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
     }
 }

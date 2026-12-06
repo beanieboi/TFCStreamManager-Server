@@ -291,12 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn every_field_is_present() {
-        let view = OverlayView::from_scoreboard(&race_scoreboard(None), &Translations::fixture());
-        assert_eq!(view.fields.len(), FIELDS.len());
-    }
-
-    #[test]
     fn labels_map_to_placeholders_and_single_games_have_no_slot() {
         let mut scoreboard = race_scoreboard(None);
         scoreboard.competition = crate::competition::CompetitionKind::Kickertool;

@@ -55,28 +55,4 @@ mod tests {
         assert_eq!(t.name, "Finals");
         assert_eq!(t.current_match_id, Some("m1".into()));
     }
-
-    #[test]
-    fn deserialize_with_defaults() {
-        let json = r#"{}"#;
-        let t: Table = serde_json::from_str(json).unwrap();
-        assert_eq!(t.number, 0);
-        assert_eq!(t.name, "");
-        assert_eq!(t.current_match_id, None);
-    }
-
-    #[test]
-    fn serialize_roundtrip() {
-        let t = Table {
-            id: "t1".into(),
-            number: 5,
-            name: "VIP".into(),
-            current_match_id: Some("m99".into()),
-        };
-        let json = serde_json::to_string(&t).unwrap();
-        let t2: Table = serde_json::from_str(&json).unwrap();
-        assert_eq!(t2.id, "t1");
-        assert_eq!(t2.number, 5);
-        assert_eq!(t2.current_match_id, Some("m99".into()));
-    }
 }

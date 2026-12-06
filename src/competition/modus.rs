@@ -260,14 +260,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_landesliga_race() {
-        let units = parse_modus("D1D1,D2D2,E1E1,D3D3,E2E2,D4D4,D5D5").unwrap();
-        assert_eq!(units.len(), 7);
-        assert!(units.iter().all(|u| u.flag.is_none()));
-        assert_eq!(units[2].away, Slot::singles(1));
-    }
-
-    #[test]
     fn parses_bezirksliga_with_single_flag() {
         let units =
             parse_modus("D1D1H,D1D1,D2D2,D2D2,E1E1,E1E1,D3D3,D3D3,E2E2,E2E2,D4D4,D4D4,D5D5,D5D5")

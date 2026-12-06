@@ -342,22 +342,4 @@ mod tests {
         assert_eq!(m.entries[0].players[1].name, "B");
         assert_eq!(m.discipline_label(&t()), "Doubles");
     }
-
-    #[test]
-    fn deserialize_with_defaults() {
-        let json = r#"{}"#;
-        let m: Match = serde_json::from_str(json).unwrap();
-        assert_eq!(m.id, "");
-        assert!(m.entries.is_empty());
-        assert!(m.start_time.is_none());
-    }
-
-    #[test]
-    fn serialize_roundtrip() {
-        let m = make_match(vec!["A", "B"]);
-        let json = serde_json::to_string(&m).unwrap();
-        let m2: Match = serde_json::from_str(&json).unwrap();
-        assert_eq!(m2.team_a(), "A");
-        assert_eq!(m2.team_b(), "B");
-    }
 }

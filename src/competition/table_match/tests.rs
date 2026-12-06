@@ -310,11 +310,6 @@ fn correct(m: &mut TableMatch, home: u16, away: u16) -> Result<(), CommandError>
     m.apply(Event::Correct { home, away }, rev)
 }
 
-fn set_won(m: &mut TableMatch, side: Side) {
-    let rev = m.revision();
-    m.apply(Event::SetWon { side }, rev).unwrap();
-}
-
 #[test]
 fn manual_sets_never_end_by_goals() {
     let mut m = single(MatchFormat::Sets {});
@@ -334,7 +329,7 @@ fn manual_sets_never_end_by_goals() {
 fn a_set_entered_by_hand_starts_the_next_at_zero() {
     let mut m = single(MatchFormat::Sets {});
     correct(&mut m, 5, 3).unwrap();
-    set_won(&mut m, Side::Home);
+    won(&mut m, Side::Home);
     let sb = m.scoreboard();
     assert_eq!((sb.home.score, sb.away.score), (0, 0));
     assert_eq!((sb.home.game_sets, sb.away.game_sets), (Some(1), Some(0)));
@@ -361,7 +356,7 @@ fn a_set_entered_by_hand_starts_the_next_at_zero() {
 #[test]
 fn finish_decides_by_sets() {
     let mut m = single(MatchFormat::Sets {});
-    set_won(&mut m, Side::Away);
+    won(&mut m, Side::Away);
     goal(&mut m, Side::Home);
     let rev = m.revision();
     m.apply(Event::Finish, rev).unwrap();
@@ -524,7 +519,7 @@ fn timeouts_count_per_set_and_undo() {
     assert_eq!(timeouts(&m), (2, 1));
     assert_eq!(m.scoreboard().away.score, 1, "a timeout is not a goal");
 
-    set_won(&mut m, Side::Home);
+    won(&mut m, Side::Home);
     assert_eq!(timeouts(&m), (0, 0), "the next set starts without timeouts");
     timeout(&mut m, Side::Away).unwrap();
     assert_eq!(timeouts(&m), (0, 1));
@@ -550,7 +545,7 @@ fn timeouts_start_again_in_the_next_set_of_a_league_game() {
     let mut m = with_modus(Format::mtfv_sets(), "D1D1,D1D1");
     timeout(&mut m, Side::Home).unwrap();
     assert_eq!(timeouts(&m), (1, 0));
-    set_won(&mut m, Side::Home);
+    won(&mut m, Side::Home);
     assert_eq!(m.scoreboard().unit.index, 1);
     assert_eq!(timeouts(&m), (0, 0));
 }
