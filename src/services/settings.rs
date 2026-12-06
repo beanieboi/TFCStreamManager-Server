@@ -48,6 +48,9 @@ pub struct Settings {
     /// The overlay folder; `None` is [`SettingsService::default_overlay_dir`].
     #[serde(default)]
     pub overlay_dir: Option<PathBuf>,
+    /// The backup folder; `None` is [`SettingsService::default_backup_dir`].
+    #[serde(default)]
+    pub backup_dir: Option<PathBuf>,
     #[serde(default)]
     pub competition: Option<CompetitionKind>,
     /// The kind of the last Frei match.
@@ -127,6 +130,7 @@ impl Default for Settings {
             port: DEFAULT_PORT,
             refresh_interval: DEFAULT_REFRESH_INTERVAL,
             overlay_dir: None,
+            backup_dir: None,
             competition: None,
             frei_kind: FreiKind::default(),
             mtfv_league: None,
@@ -268,8 +272,17 @@ impl SettingsService {
         self.user_dir.join(OVERLAY_DIR)
     }
 
-    /// Where backups are written and the restore dialog starts.
-    pub fn backup_dir(&self) -> PathBuf {
+    /// Where backups are written and the restore dialog starts: the folder
+    /// the settings name, or the default one.
+    pub fn backup_dir(&self, settings: &Settings) -> PathBuf {
+        settings
+            .backup_dir
+            .clone()
+            .unwrap_or_else(|| self.default_backup_dir())
+    }
+
+    /// `Backups/` in the user folder (`~/Dokumente/TFC StreamManager`).
+    pub fn default_backup_dir(&self) -> PathBuf {
         self.user_dir.join(BACKUP_DIR)
     }
 
@@ -397,6 +410,7 @@ mod tests {
             port: 3000,
             refresh_interval: 5,
             overlay_dir: Some("/srv/overlays".into()),
+            backup_dir: Some("/mnt/usb/backups".into()),
             competition: Some(CompetitionKind::Mtfv),
             frei_kind: FreiKind::Race,
             mtfv_league: Some(72),

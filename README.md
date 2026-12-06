@@ -192,7 +192,7 @@ Pages at `/` reload when another template is selected. The Frei form disables th
 
 ## Backup and restore
 
-Settings → "Sicherung erstellen" writes `TFC-Backup-<date>-<time>.tar.gz` to `~/Dokumente/TFC StreamManager/Backups`. It holds:
+Settings → "Sicherung erstellen" writes `TFC-Backup-<date>-<time>.tar.gz` to the folder set under "Sicherungen" (default `~/Dokumente/TFC StreamManager/Backups`, e.g. a USB stick instead). It holds:
 
 | Folder in the archive | What |
 |---|---|

@@ -20,6 +20,10 @@ pub struct SettingsDialog {
     /// The overlay folder as chosen in the dialog.
     overlay_dir: Rc<RefCell<PathBuf>>,
     default_overlay_dir: PathBuf,
+    /// The backup folder as chosen in the dialog; creating and restoring
+    /// use it before it is saved.
+    backup_dir: Rc<RefCell<PathBuf>>,
+    default_backup_dir: PathBuf,
     /// The port as it was, kept when the one entered is invalid.
     port: u16,
 }
@@ -31,6 +35,8 @@ pub struct DialogResult {
     pub refresh_interval: u32,
     /// `None` is the default folder.
     pub overlay_dir: Option<PathBuf>,
+    /// `None` is the default folder.
+    pub backup_dir: Option<PathBuf>,
 }
 
 impl SettingsDialog {
@@ -103,81 +109,30 @@ impl SettingsDialog {
 
         // All overlay templates come from this folder; the match on the
         // table decides which one is on air.
-        // The full path on its own line, the buttons below it.
-        let overlay_box = GtkBox::new(Orientation::Horizontal, 8);
-        let overlay_label = Label::new(Some("Overlay-Ordner:"));
-        overlay_label.set_width_chars(15);
-        overlay_label.set_xalign(0.0);
-        overlay_label.set_valign(gtk4::Align::Start);
         let overlay_dir = Rc::new(RefCell::new(settings_service.overlay_dir(&settings)));
-        let overlay_dir_label = Label::builder()
-            .label(overlay_dir.borrow().to_string_lossy().as_ref())
-            .hexpand(true)
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(gtk4::pango::WrapMode::WordChar)
-            .selectable(true)
-            .build();
-        overlay_box.append(&overlay_label);
-        overlay_box.append(&overlay_dir_label);
-        content.append(&overlay_box);
-
-        let overlay_buttons = GtkBox::new(Orientation::Horizontal, 8);
-        let indent = Label::new(None);
-        indent.set_width_chars(15);
-        let choose_button = Button::with_label("Wählen…");
-        let open_overlays_button = Button::with_label("Ordner öffnen");
-        overlay_buttons.append(&indent);
-        overlay_buttons.append(&choose_button);
-        overlay_buttons.append(&open_overlays_button);
-        content.append(&overlay_buttons);
-
-        let dialog_clone = dialog.clone();
-        let chosen = Rc::clone(&overlay_dir);
-        choose_button.connect_clicked(move |_| {
-            let chooser = FileChooserDialog::new(
-                Some("Overlay-Ordner wählen"),
-                Some(&dialog_clone),
-                FileChooserAction::SelectFolder,
-                &[
-                    ("Abbrechen", ResponseType::Cancel),
-                    ("Wählen", ResponseType::Accept),
-                ],
-            );
-            let _ = chooser.set_current_folder(Some(&gtk4::gio::File::for_path(&*chosen.borrow())));
-            let chosen = Rc::clone(&chosen);
-            let label = overlay_dir_label.clone();
-            chooser.connect_response(move |chooser, response| {
-                if response == ResponseType::Accept
-                    && let Some(path) = chooser.file().and_then(|f| f.path())
-                {
-                    label.set_label(path.to_string_lossy().as_ref());
-                    *chosen.borrow_mut() = path;
-                }
-                chooser.close();
-            });
-            chooser.present();
-        });
-
-        let dialog_clone = dialog.clone();
-        let shown = Rc::clone(&overlay_dir);
-        open_overlays_button.connect_clicked(move |_| {
-            let dir = shown.borrow().clone();
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                tracing::warn!("Cannot create {}: {e}", dir.display());
-                return;
-            }
-            let uri = gtk4::gio::File::for_path(&dir).uri();
-            gtk4::show_uri(Some(&dialog_clone), &uri, 0);
-        });
+        folder_rows(
+            &content,
+            &dialog,
+            "Overlay-Ordner:",
+            "Overlay-Ordner wählen",
+            Rc::clone(&overlay_dir),
+        );
 
         content.append(&Separator::new(Orientation::Horizontal));
+        let backup_dir = Rc::new(RefCell::new(settings_service.backup_dir(&settings)));
+        folder_rows(
+            &content,
+            &dialog,
+            "Sicherungen:",
+            "Sicherungs-Ordner wählen",
+            Rc::clone(&backup_dir),
+        );
         Self::backup_section(
             &content,
             &dialog,
             parent,
             settings_service.backup_locations(&settings),
-            settings_service.backup_dir(),
+            Rc::clone(&backup_dir),
         );
 
         let buttons = GtkBox::new(Orientation::Horizontal, 8);
@@ -203,7 +158,9 @@ impl SettingsDialog {
             port_entry,
             refresh_spin,
             overlay_dir,
-            default_overlay_dir: settings_service.overlay_dir(&Settings::default()),
+            default_overlay_dir: settings_service.default_overlay_dir(),
+            backup_dir,
+            default_backup_dir: settings_service.default_backup_dir(),
             port: settings.port,
         }
     }
@@ -215,7 +172,7 @@ impl SettingsDialog {
         dialog: &Dialog,
         parent: &ApplicationWindow,
         locations: Locations,
-        backup_dir: PathBuf,
+        backup_dir: Rc<RefCell<PathBuf>>,
     ) {
         let row = GtkBox::new(Orientation::Horizontal, 8);
         let label = Label::new(Some("Sicherung:"));
@@ -223,10 +180,7 @@ impl SettingsDialog {
         label.set_xalign(0.0);
         label.set_valign(gtk4::Align::Start);
         let what = Label::builder()
-            .label(format!(
-                "Einstellungen, Spiel, Spielprotokoll, Overlays und OBS (ohne Schlüssel).\nIn {}",
-                backup_dir.display()
-            ))
+            .label("Einstellungen, Spiel, Spielprotokoll, Overlays und OBS (ohne Schlüssel).")
             .hexpand(true)
             .xalign(0.0)
             .wrap(true)
@@ -242,11 +196,9 @@ impl SettingsDialog {
         indent.set_width_chars(15);
         let create_button = Button::with_label("Sicherung erstellen");
         let restore_button = Button::with_label("Wiederherstellen…");
-        let open_button = Button::with_label("Ordner öffnen");
         buttons.append(&indent);
         buttons.append(&create_button);
         buttons.append(&restore_button);
-        buttons.append(&open_button);
         content.append(&buttons);
 
         let status = Label::builder()
@@ -268,11 +220,11 @@ impl SettingsDialog {
 
         let config_dir = locations.config_dir.clone();
         {
-            let (show, backup_dir) = (show.clone(), backup_dir.clone());
+            let (show, backup_dir) = (show.clone(), Rc::clone(&backup_dir));
             create_button.connect_clicked(move |button| {
                 button.set_sensitive(false);
                 show("Sicherung läuft…");
-                let (loc, dir) = (locations.clone(), backup_dir.clone());
+                let (loc, dir) = (locations.clone(), backup_dir.borrow().clone());
                 let rx = in_background(move || backup::create(&loc, &dir, ""));
                 let (button, show) = (button.clone(), show.clone());
                 glib::spawn_future_local(async move {
@@ -285,25 +237,13 @@ impl SettingsDialog {
                 });
             });
         }
-        {
-            let (dialog, parent, backup_dir) = (dialog.clone(), parent.clone(), backup_dir.clone());
-            restore_button.connect_clicked(move |_| {
-                let (dialog2, parent, show) = (dialog.clone(), parent.clone(), show.clone());
-                let config_dir = config_dir.clone();
-                choose_backup(&dialog, &backup_dir, move |archive| {
-                    confirm_restore(&dialog2, &parent, archive, config_dir.clone(), show.clone())
-                });
+        let (dialog, parent) = (dialog.clone(), parent.clone());
+        restore_button.connect_clicked(move |_| {
+            let (dialog2, parent, show) = (dialog.clone(), parent.clone(), show.clone());
+            let config_dir = config_dir.clone();
+            choose_backup(&dialog, &backup_dir.borrow(), move |archive| {
+                confirm_restore(&dialog2, &parent, archive, config_dir.clone(), show.clone())
             });
-        }
-
-        let dialog = dialog.clone();
-        open_button.connect_clicked(move |_| {
-            if let Err(e) = std::fs::create_dir_all(&backup_dir) {
-                tracing::warn!("Cannot create {}: {e}", backup_dir.display());
-                return;
-            }
-            let uri = gtk4::gio::File::for_path(&backup_dir).uri();
-            gtk4::show_uri(Some(&dialog), &uri, 0);
         });
     }
 
@@ -316,6 +256,8 @@ impl SettingsDialog {
         let refresh_spin = self.refresh_spin.clone();
         let overlay_dir = Rc::clone(&self.overlay_dir);
         let default_overlay_dir = self.default_overlay_dir.clone();
+        let backup_dir = Rc::clone(&self.backup_dir);
+        let default_backup_dir = self.default_backup_dir.clone();
         let current_port = self.port;
 
         self.dialog.connect_response(move |dialog, response| {
@@ -334,6 +276,8 @@ impl SettingsDialog {
                     port,
                     refresh_interval: refresh_spin.value() as u32,
                     overlay_dir: (dir != default_overlay_dir).then_some(dir),
+                    backup_dir: Some(backup_dir.borrow().clone())
+                        .filter(|d| *d != default_backup_dir),
                 })
             } else {
                 None
@@ -345,6 +289,83 @@ impl SettingsDialog {
 
         self.dialog.present();
     }
+}
+
+/// A folder setting: the label, the full path on its own line, and below it
+/// "Wählen…" and "Ordner öffnen". `dir` holds the folder as chosen.
+fn folder_rows(
+    content: &GtkBox,
+    dialog: &Dialog,
+    label: &str,
+    chooser_title: &str,
+    dir: Rc<RefCell<PathBuf>>,
+) {
+    let row = GtkBox::new(Orientation::Horizontal, 8);
+    let label = Label::new(Some(label));
+    label.set_width_chars(15);
+    label.set_xalign(0.0);
+    label.set_valign(gtk4::Align::Start);
+    let path_label = Label::builder()
+        .label(dir.borrow().to_string_lossy().as_ref())
+        .hexpand(true)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .selectable(true)
+        .build();
+    row.append(&label);
+    row.append(&path_label);
+    content.append(&row);
+
+    let buttons = GtkBox::new(Orientation::Horizontal, 8);
+    let indent = Label::new(None);
+    indent.set_width_chars(15);
+    let choose_button = Button::with_label("Wählen…");
+    let open_button = Button::with_label("Ordner öffnen");
+    buttons.append(&indent);
+    buttons.append(&choose_button);
+    buttons.append(&open_button);
+    content.append(&buttons);
+
+    let (dialog_clone, chosen, title) = (dialog.clone(), Rc::clone(&dir), chooser_title.to_owned());
+    choose_button.connect_clicked(move |_| {
+        let chooser = FileChooserDialog::new(
+            Some(title.as_str()),
+            Some(&dialog_clone),
+            FileChooserAction::SelectFolder,
+            &[
+                ("Abbrechen", ResponseType::Cancel),
+                ("Wählen", ResponseType::Accept),
+            ],
+        );
+        let current = chosen.borrow().clone();
+        if current.is_dir() {
+            let _ = chooser.set_current_folder(Some(&gtk4::gio::File::for_path(&current)));
+        }
+        let chosen = Rc::clone(&chosen);
+        let label = path_label.clone();
+        chooser.connect_response(move |chooser, response| {
+            if response == ResponseType::Accept
+                && let Some(path) = chooser.file().and_then(|f| f.path())
+            {
+                label.set_label(path.to_string_lossy().as_ref());
+                *chosen.borrow_mut() = path;
+            }
+            chooser.close();
+        });
+        chooser.present();
+    });
+
+    let dialog = dialog.clone();
+    open_button.connect_clicked(move |_| {
+        let dir = dir.borrow().clone();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("Cannot create {}: {e}", dir.display());
+            return;
+        }
+        let uri = gtk4::gio::File::for_path(&dir).uri();
+        gtk4::show_uri(Some(&dialog), &uri, 0);
+    });
 }
 
 /// Runs `work` on a thread of its own; the result arrives on the GTK loop.

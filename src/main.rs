@@ -121,11 +121,11 @@ fn apply_pending_restore() -> Option<(bool, String)> {
     if !services::backup::has_pending(service.config_dir()) {
         return None;
     }
-    let locations = service.backup_locations(&service.load());
+    let settings = service.load();
     let result = services::backup::apply_pending(
-        &locations,
+        &service.backup_locations(&settings),
         &service.default_overlay_dir(),
-        &service.backup_dir(),
+        &service.backup_dir(&settings),
     );
     Some(match result {
         Ok(text) => {
