@@ -29,6 +29,6 @@ package() {
   cd "$startdir/.."
   install -Dm755 "$srcdir/target/release/tfc_stream_manager" "$pkgdir/usr/bin/tfc_stream_manager"
   install -Dm644 "packaging/$_app_id.desktop" "$pkgdir/usr/share/applications/$_app_id.desktop"
-  install -Dm644 "packaging/$_app_id.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/$_app_id.png"
+  install -Dm644 "packaging/$_app_id.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/$_app_id.png"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
