@@ -5,13 +5,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use tokio::sync::RwLock;
-use tokio::task::AbortHandle;
+use tokio::sync::{RwLock, watch};
+use tokio::task::JoinHandle;
 use tokio::time::{Duration, interval};
 
 use super::{MatchStore, Settings};
 use crate::competition::{Competition, MatchFormat};
-use crate::models::{Match, Table, Tournament, TournamentDetails, Translations};
+use crate::models::{CHECK_IN, Match, Table, Tournament, TournamentDetails, Translations, Waiting};
 
 /// What the poll reads from Kickertool. [`super::KickertoolApiService`] in
 /// the app, a fake in the tests.
@@ -41,7 +41,9 @@ pub struct TableMonitor<A = super::KickertoolApiService> {
     store: MatchStore,
     settings: Arc<RwLock<Settings>>,
     translations_path: PathBuf,
-    task_handle: Arc<Mutex<Option<AbortHandle>>>,
+    /// Tournament and table while no match is called to the table.
+    waiting: watch::Sender<Option<Waiting>>,
+    task_handle: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl<A> Clone for TableMonitor<A> {
@@ -51,6 +53,7 @@ impl<A> Clone for TableMonitor<A> {
             store: self.store.clone(),
             settings: Arc::clone(&self.settings),
             translations_path: self.translations_path.clone(),
+            waiting: self.waiting.clone(),
             task_handle: Arc::clone(&self.task_handle),
         }
     }
@@ -62,12 +65,14 @@ impl<A: KickertoolSource> TableMonitor<A> {
         store: MatchStore,
         settings: Arc<RwLock<Settings>>,
         translations_path: PathBuf,
+        waiting: watch::Sender<Option<Waiting>>,
     ) -> Self {
         Self {
             api_service,
             store,
             settings,
             translations_path,
+            waiting,
             task_handle: Arc::new(Mutex::new(None)),
         }
     }
@@ -92,6 +97,7 @@ impl<A: KickertoolSource> TableMonitor<A> {
             tournament,
             table_id,
             translations,
+            waiting: self.waiting.clone(),
         };
         let task = tokio::spawn(async move {
             let mut ticker = interval(Duration::from_secs(u64::from(refresh_interval)));
@@ -110,7 +116,7 @@ impl<A: KickertoolSource> TableMonitor<A> {
         *self
             .task_handle
             .lock()
-            .expect("table monitor lock poisoned") = Some(task.abort_handle());
+            .expect("table monitor lock poisoned") = Some(task);
     }
 
     pub async fn stop_monitoring(&self) {
@@ -121,6 +127,9 @@ impl<A: KickertoolSource> TableMonitor<A> {
             .take();
         if let Some(handle) = handle {
             handle.abort();
+            // A poll still running must not report "waiting" afterwards.
+            let _ = handle.await;
+            self.waiting.send_replace(None);
             tracing::info!("Stopped monitoring");
         }
     }
@@ -133,6 +142,7 @@ struct Poll<A> {
     tournament: Tournament,
     table_id: String,
     translations: Translations,
+    waiting: watch::Sender<Option<Waiting>>,
 }
 
 impl<A: KickertoolSource> Poll<A> {
@@ -150,6 +160,12 @@ impl<A: KickertoolSource> Poll<A> {
             if !own && self.store.scoreboard().is_some() {
                 self.store.replace(None).await;
             }
+            let check_in = self.in_check_in().await;
+            self.waiting.send_replace(Some(Waiting {
+                tournament: tournament.name.clone(),
+                table: table.to_string(),
+                check_in,
+            }));
             return Ok(());
         };
         if last_match.as_deref() == Some(match_id.as_str()) {
@@ -164,6 +180,7 @@ impl<A: KickertoolSource> Poll<A> {
             .is_some_and(|m| is_kickertool_match(&m.competition, &tournament.id, &match_id))
         {
             tracing::info!("Match {match_id} is already on the table, keeping its score");
+            self.waiting.send_replace(None);
             *last_match = Some(match_id);
             return Ok(());
         }
@@ -180,8 +197,25 @@ impl<A: KickertoolSource> Poll<A> {
             match_data.to_table_match(&table, tournament, &self.translations, MatchFormat::Sets {});
         table_match.sets_to_win = self.sets_to_win(&match_data.group_id).await;
         self.store.replace(Some(table_match)).await;
+        self.waiting.send_replace(None);
         *last_match = Some(match_id);
         Ok(())
+    }
+
+    /// Whether the tournament is still in check-in. The state known from the
+    /// selection is out of date once it starts, so it is read again.
+    async fn in_check_in(&self) -> bool {
+        if self.tournament.state != CHECK_IN {
+            return false;
+        }
+        match self.api.details(&self.tournament.id).await {
+            Ok(details) => details.state == CHECK_IN,
+            Err(e) => {
+                tracing::warn!("Failed to read the tournament state: {e:#}");
+                // As shown so far; at first, as selected.
+                self.waiting.borrow().as_ref().is_none_or(|w| w.check_in)
+            }
+        }
     }
 
     /// Sets needed to win in the match's group. Only the overlay footer needs
@@ -299,6 +333,7 @@ mod tests {
             tournament: serde_json::from_value(json!({"id": "t", "name": "Cup"})).unwrap(),
             table_id: "c1".into(),
             translations: Translations::fixture(),
+            waiting: watch::channel(None).0,
         };
         (poll, store)
     }
@@ -423,6 +458,73 @@ mod tests {
         poll.run(&mut last).await.unwrap();
         let sb = store.scoreboard().unwrap();
         assert_eq!((sb.home.team.as_str(), sb.home.score), ("Blau", 1));
+    }
+
+    #[tokio::test]
+    async fn waits_until_a_match_is_called() {
+        let api = FakeKickertool::default();
+        api.add_match("m1", "Blau", "Rot");
+        api.down.store(true, Ordering::SeqCst);
+        let (poll, _store) = poll(api);
+        let mut last = None;
+        assert!(poll.run(&mut last).await.is_err());
+        assert!(poll.waiting.borrow().is_none(), "not known while offline");
+
+        poll.api.down.store(false, Ordering::SeqCst);
+        poll.run(&mut last).await.unwrap();
+        let waiting = poll.waiting.borrow().clone().unwrap();
+        assert_eq!(
+            (waiting.tournament.as_str(), waiting.table.as_str()),
+            ("Cup", "Tisch 1")
+        );
+
+        poll.api.call(Some("m1"));
+        poll.run(&mut last).await.unwrap();
+        assert!(poll.waiting.borrow().is_none());
+    }
+
+    #[tokio::test]
+    async fn check_in_ends_when_the_tournament_moves_on() {
+        let check_in =
+            |poll: &Poll<FakeKickertool>| poll.waiting.borrow().clone().unwrap().check_in;
+        for (state, expected) in [("check-in", true), ("ready", false), ("running", false)] {
+            let (mut poll, _store) = poll(FakeKickertool {
+                details: Some(json!({"state": state})),
+                ..Default::default()
+            });
+            poll.tournament.state = "check-in".into();
+            poll.run(&mut None).await.unwrap();
+            assert_eq!(check_in(&poll), expected, "{state}");
+        }
+
+        // Without an answer it stays as it was.
+        let (mut poll, _store) = poll(FakeKickertool::default());
+        poll.tournament.state = "check-in".into();
+        poll.run(&mut None).await.unwrap();
+        assert!(check_in(&poll), "as selected");
+        poll.waiting.send_replace(Some(Waiting::default()));
+        poll.run(&mut None).await.unwrap();
+        assert!(!check_in(&poll));
+    }
+
+    #[tokio::test]
+    async fn stopping_the_monitor_ends_the_wait() {
+        let waiting = watch::channel(None).0;
+        let monitor = TableMonitor::new(
+            Arc::new(FakeKickertool::default()),
+            MatchStore::in_memory(),
+            Arc::new(RwLock::new(Settings::default())),
+            "/nonexistent".into(),
+            waiting.clone(),
+        );
+        let tournament = serde_json::from_value(json!({"id": "t", "name": "Cup"})).unwrap();
+        monitor.start_monitoring(tournament, "c1".into()).await;
+        let mut rx = waiting.subscribe();
+        crate::test_support::within_2s(rx.wait_for(|w| w.is_some()))
+            .await
+            .unwrap();
+        monitor.stop_monitoring().await;
+        assert!(waiting.borrow().is_none());
     }
 
     #[tokio::test]

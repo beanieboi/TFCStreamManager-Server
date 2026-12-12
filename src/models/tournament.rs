@@ -24,11 +24,24 @@ impl std::fmt::Display for Tournament {
     }
 }
 
-/// The part of `GET tournaments/{id}` that holds the match configurations
+/// The state of a tournament whose players are still arriving.
+pub const CHECK_IN: &str = "check-in";
+
+/// A Kickertool table that has no match yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Waiting {
+    pub tournament: String,
+    pub table: String,
+    /// The tournament is still in check-in.
+    pub check_in: bool,
+}
+
+/// The part of `GET tournaments/{id}` with its state and match configurations
 /// (https://tournament.app/manual/api/tournaments/get-tournaments-id/).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct TournamentDetails {
+    pub state: String,
     disciplines: Vec<DisciplineDetails>,
 }
 

@@ -6,7 +6,7 @@ use tokio::sync::RwLock;
 
 use super::SettingsService;
 use super::table_monitor::KickertoolSource;
-use crate::models::{Match, PaginatedResponse, Table, Tournament, TournamentDetails};
+use crate::models::{CHECK_IN, Match, PaginatedResponse, Table, Tournament, TournamentDetails};
 
 const BASE_URL: &str = "https://api.tournament.io/v1/public/";
 
@@ -130,7 +130,7 @@ impl KickertoolApiService {
 
 /// The states of the tournaments to choose from: check-in and ready as well,
 /// so that the table can be set up before the first match.
-const SELECTABLE_STATES: [&str; 3] = ["check-in", "ready", "running"];
+const SELECTABLE_STATES: [&str; 3] = [CHECK_IN, "ready", "running"];
 
 /// The tournaments being played or about to start. None of them is an empty
 /// list, not all tournaments.

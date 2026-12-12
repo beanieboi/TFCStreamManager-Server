@@ -5,7 +5,9 @@
 // Classes for templates to style with:
 //   tfc-empty                    element whose placeholders are all empty
 //   tfc-changed                  element whose value just changed, briefly
-//   tfc-idle (body)              nothing on air
+//   tfc-idle (body)              no match on air
+//   tfc-waiting (body)           with tfc-idle: Kickertool has not called a match yet
+//   tfc-check-in (body)          with tfc-waiting: the tournament is still in check-in
 //   tfc-source-<s>, tfc-format-<f> (body)  e.g. tfc-source-mtfv, tfc-format-race
 (() => {
   "use strict";
@@ -65,6 +67,10 @@
 
   function render(view) {
     const fields = view?.fields ?? {};
+    // Waiting is idle too, so templates without a waiting board stay hidden.
+    const checkIn = fields.state === "check-in";
+    const waiting = checkIn || fields.state === "waiting";
+    const match = waiting ? null : view;
     const isEmpty = (name) => (fields[name] ?? "") === "";
 
     for (const b of textBindings) {
@@ -81,10 +87,12 @@
       element.classList.toggle("tfc-empty", bindings.every((b) => b.names.every(isEmpty)));
     }
 
-    document.body.classList.toggle("tfc-idle", !view);
-    setBodyClass("tfc-source-", view?.source);
-    setBodyClass("tfc-format-", view?.format);
-    rendered = view !== null && view !== undefined;
+    document.body.classList.toggle("tfc-idle", !match);
+    document.body.classList.toggle("tfc-waiting", waiting);
+    document.body.classList.toggle("tfc-check-in", checkIn);
+    setBodyClass("tfc-source-", match?.source);
+    setBodyClass("tfc-format-", match?.format);
+    rendered = Boolean(match);
   }
 
   collect();

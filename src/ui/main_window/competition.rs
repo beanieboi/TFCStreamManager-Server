@@ -81,13 +81,15 @@ impl MainWindow {
     /// runtime, so this runs on the GTK main loop.
     pub(super) fn follow_match_on_the_table(context: Rc<ServerContext>) {
         let mut rx = context.match_services.store.subscribe();
+        let mut waiting_rx = context.overlay.waiting().subscribe();
         glib::spawn_future_local(async move {
             // The selection key, not only the competition: an MTFV race and
             // an MTFV set league need different templates.
             let mut key = None;
             loop {
                 let scoreboard = rx.borrow_and_update().clone();
-                Self::update_score_panel(&context, scoreboard.as_ref());
+                let waiting = waiting_rx.borrow_and_update().clone();
+                Self::update_score_panel(&context, scoreboard.as_ref(), waiting.as_ref());
                 let now = scoreboard.as_ref().map(overlay_key);
                 if now != key {
                     key = now;
@@ -96,7 +98,11 @@ impl MainWindow {
                     // A new Kickertool match starts in sets.
                     Self::apply_template_format(&context);
                 }
-                if rx.changed().await.is_err() {
+                let changed = tokio::select! {
+                    changed = rx.changed() => changed,
+                    changed = waiting_rx.changed() => changed,
+                };
+                if changed.is_err() {
                     break;
                 }
             }

@@ -215,6 +215,7 @@ impl MainWindow {
             match_services.store.clone(),
             Arc::clone(&settings),
             settings_service.translations_path(),
+            overlay.waiting().clone(),
         );
 
         let tournaments: Rc<RefCell<Vec<Tournament>>> = Rc::new(RefCell::new(Vec::new()));

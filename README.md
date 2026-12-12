@@ -48,7 +48,7 @@ Other Linux distributions: GTK4 libraries, and the binary from the package (`usr
 
 1. **Start the application.** The web server starts with it; "Erneut versuchen" appears if the port is taken.
 2. **Choose what is played** and put a match on the table:
-   - **Kickertool**: enter your API key in Settings, then select a tournament and table. Each new match on that table replaces the match.
+   - **Kickertool**: enter your API key in Settings, then select a tournament and table. Each new match on that table replaces the match. Until the first one is called, the app and the overlay show "Warte auf Spiel", or "Anmeldung läuft" while the tournament is in check-in.
    - **MTFV**: choose the league (from the mtfv.de season overview, which switches to the next season on its own), then one of its Begegnungen, and put it on the table ("Auf den Tisch"). A race league shows "Race bis" and "Tore je Segment" (one set of values for the day, shared with Frei) and its games from mtfv.de, one per segment (D1 D2 E1 D3 E2 D4 D5, read only); a set league shows its games, e.g. "5 Spiele à 2 Sätze: D1 E1 D2 E2 D3".
    - **Frei**: choose Einzel, Doppel or Race and enter the labels; a race also has its team names, "Race bis", "Tore je Segment" and one game per segment: click a game to switch between Doppel and Einzel (numbered in order, D1 D2 E1 …; preset as in MTFV, a setting for the day). The format (sets by hand, or a race to "Race bis") and the overlay template follow the kind. The players of Einzel and Doppel are entered below, with the score, and are also the name of their side. "Auf den Tisch" puts these details on the table: a Frei match of the same kind keeps its score, anything else starts a new one at 0:0. "Neustart" always starts at 0:0.
 3. **Score it** below, or from the tablet: "Tore" and "Sätze", each with +1 and −1 per side, and the players of the current game. Sets are always entered by hand, as set rules (overtime in the last set) vary; in a race they are disabled. Kickertool and Frei: "Sätze +1" starts the next set at 0:0. MTFV set leagues: "Sätze +1" ends the set (its goals stay), the game's next set follows, and after the game's sets "Nächstes Spiel" moves on to the next game; "Sätze −1" reopens the set finished last. MTFV races go to "Race bis". "Auszeiten" counts the timeouts per side in the current set (in a race: segment); they start at 0 with every new set. "Seitenwechsel" exchanges the sides on the overlay only (team, players, score, sets and timeouts of A shown as B and the other way round); the server UI and the match stay as they are. Press it again to switch back. "Heim spielt an: Ende A / Ende B" (Tracker panel) says at which table end the home team (Kickertool: the first team) plays; the tracker phone at that end counts home, the other one away, whatever home/away the phones are set to. It is saved and stays until changed.
@@ -166,14 +166,14 @@ Every request reads the folder again, so an edited, added or removed file is use
 
 #### Writing a template
 
-A template is HTML and CSS, without a script of its own. The server adds `/overlay.js` ([`assets/overlay.js`](assets/overlay.js), part of the app) to every overlay page. It subscribes to `/api/overlay` (SSE: event `overlay` with the view of the match on the table, `null` when there is none) and fills every `{{placeholder}}` in text and attributes, as text. A missing value is empty.
+A template is HTML and CSS, without a script of its own. The server adds `/overlay.js` ([`assets/overlay.js`](assets/overlay.js), part of the app) to every overlay page. It subscribes to `/api/overlay` (SSE: event `overlay` with the view of the match on the table, `null` when there is none, only labels and the state `waiting` or `check-in` while Kickertool has not called one) and fills every `{{placeholder}}` in text and attributes, as text. A missing value is empty.
 
 | Placeholders | Filled by |
 |---|---|
 | `{{tournamentName}}`, `{{table}}`, `{{roundName}}`, `{{groupName}}`, `{{disciplineName}}` | labels, where known |
 | `{{bestOf}}` (e.g. `3`) | Kickertool: from the sets needed to win in the match's group; empty for a single set, draws, or differing configurations |
 | `{{matchball}}` (`Matchball`), `{{setball}}` (`Satzball`) | Kickertool: the next goal can win the match, or else the current set. Sets to 5; the deciding set needs a two-goal lead, up to 8. Sets count crosswise, as the templates show them. Neither for a single set |
-| `{{teamA}}`, `{{teamB}}`, `{{teamAPlayer}}`, `{{teamBPlayer}}` (players joined with ` / `), `{{teamAPlayer1}}`, `{{teamAPlayer2}}`, `{{teamBPlayer1}}`, `{{teamBPlayer2}}`, `{{scoreA}}`, `{{scoreB}}`, `{{setsA}}`, `{{setsB}}`, `{{timeoutsA}}`, `{{timeoutsB}}` (timeouts in the current set), `{{state}}` (`running`, `finished`), `{{winner}}` | always |
+| `{{teamA}}`, `{{teamB}}`, `{{teamAPlayer}}`, `{{teamBPlayer}}` (players joined with ` / `), `{{teamAPlayer1}}`, `{{teamAPlayer2}}`, `{{teamBPlayer1}}`, `{{teamBPlayer2}}`, `{{scoreA}}`, `{{scoreB}}`, `{{setsA}}`, `{{setsB}}`, `{{timeoutsA}}`, `{{timeoutsB}}` (timeouts in the current set), `{{state}}` (`running`, `finished`, `waiting`, `check-in`), `{{winner}}` | always |
 | `{{matchPointsA}}`, `{{matchPointsB}}`, `{{unitNumber}}`, `{{unitCount}}`, `{{setNumber}}`, `{{setsInGame}}` | games and sets |
 | `{{raceTarget}}`, `{{segmentNumber}}`, `{{segmentCount}}` | a race; segments only with goals per segment set |
 | `{{slotA}}`, `{{slotB}}`, `{{gameName}}` | matches of several games (MTFV, Frei races): the current game, e.g. `D1`, "Einzel 1" (named by `[disciplines]` in `translations.toml`) |
@@ -185,7 +185,9 @@ Values are names and numbers; words like "Abschnitt" belong in the template. The
 |---|---|---|
 | `tfc-empty` | element | all placeholders inside it are empty |
 | `tfc-changed` | element | its value just changed (600 ms), e.g. for a score animation |
-| `tfc-idle` | `body` | nothing on air |
+| `tfc-idle` | `body` | no match on air |
+| `tfc-waiting` | `body` | together with `tfc-idle`: a Kickertool table is selected, but no match has been called to it yet. `{{tournamentName}}` and `{{table}}` are filled, e.g. for a "Warte auf Spiel" board |
+| `tfc-check-in` | `body` | together with `tfc-waiting`: the tournament is still in check-in |
 | `tfc-source-<competition>`, `tfc-format-race` / `tfc-format-sets` | `body` | while a match is on the table |
 
 Pages at `/` reload when another template is selected. The Frei form disables the fields whose placeholder the template for Frei does not use.

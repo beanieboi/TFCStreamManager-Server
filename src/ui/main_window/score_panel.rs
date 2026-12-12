@@ -5,9 +5,10 @@
 use gtk4::prelude::*;
 use std::rc::Rc;
 
-use super::score_view::ScoreView;
+use super::score_view::{ScoreView, no_match_title};
 use super::{CounterRows, MainWindow, ServerContext};
 use crate::competition::{CommandError, Competition, Event, Format, Scoreboard, Side, TableMatch};
+use crate::models::Waiting;
 
 impl MainWindow {
     /// Runs a command on the match on the table and shows a refusal.
@@ -179,11 +180,16 @@ impl MainWindow {
 
     /// Shows the match on the table. Typed players and corrections are only
     /// overwritten when the game changes or the field is not being edited.
-    pub(super) fn update_score_panel(context: &ServerContext, scoreboard: Option<&Scoreboard>) {
+    /// `waiting`: the Kickertool table that has no match yet.
+    pub(super) fn update_score_panel(
+        context: &ServerContext,
+        scoreboard: Option<&Scoreboard>,
+        waiting: Option<&Waiting>,
+    ) {
         let panel = &context.score;
 
         let Some(sb) = scoreboard else {
-            panel.title.set_text("Kein Spiel auf dem Tisch");
+            panel.title.set_text(&no_match_title(waiting));
             panel.home_team.set_text("Heim");
             panel.away_team.set_text("Gast");
             Self::set_counter(&panel.goals, None, false);

@@ -33,7 +33,7 @@
     color: #fff;
     -webkit-font-smoothing: antialiased;
   }
-  .board {
+  .board, .waiting {
     position: absolute; left: 40px; bottom: 40px;
     min-width: 456px;
     background: rgba(32, 79, 108, 0.92);
@@ -71,6 +71,12 @@
   /* The team name only while there is no player. */
   .name > .player:not(.tfc-empty) + .team { display: none; }
 
+  /* Instead of the board until Kickertool calls the first match. */
+  body:not(.tfc-waiting) .waiting,
+  body:not(.tfc-check-in) .waiting > .check-in,
+  body.tfc-check-in .waiting > .no-match { display: none; }
+  .waiting > .text { padding: 18px 16px; font-size: 26px; font-weight: 700; }
+
   /* Hide what has nothing to show. */
   body.tfc-idle .board,
   .board.tfc-empty,
@@ -82,6 +88,11 @@
 </style>
 </head>
 <body>
+<div class="waiting">
+  <div class="title"><span>{{tournamentName}}</span><span>{{table}}</span></div>
+  <div class="text check-in">Anmeldung läuft</div>
+  <div class="text no-match">Warte auf Spiel</div>
+</div>
 <div class="board">
   <div class="title"><span>{{tournamentName}}</span><span>{{roundName}}</span></div>
   <div class="row">

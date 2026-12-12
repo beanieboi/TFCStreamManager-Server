@@ -5,8 +5,10 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-use super::Translations;
-use crate::competition::{Ball, Format, Outcome, Scoreboard, SideView, Standing, ball};
+use super::{Translations, Waiting};
+use crate::competition::{
+    Ball, CompetitionKind, Format, Outcome, Scoreboard, SideView, Standing, ball,
+};
 
 /// Every field a view carries. Templates can rely on all of them being
 /// present; a missing value is `""`.
@@ -84,6 +86,23 @@ impl OverlayView {
     fn set(&mut self, name: &'static str, value: impl ToString) {
         debug_assert!(FIELDS.contains(&name), "unknown overlay field {name}");
         self.fields.insert(name, value.to_string());
+    }
+
+    /// No match yet, but one is expected: Kickertool has not called one to
+    /// the table. Only `state` and the known labels are filled.
+    pub fn waiting(waiting: &Waiting) -> Self {
+        let mut view = Self::new(CompetitionKind::Kickertool.key(), None);
+        view.set(
+            "state",
+            if waiting.check_in {
+                "check-in"
+            } else {
+                "waiting"
+            },
+        );
+        view.set("tournamentName", &waiting.tournament);
+        view.set("table", &waiting.table);
+        view
     }
 
     pub fn from_scoreboard(scoreboard: &Scoreboard, translations: &Translations) -> Self {

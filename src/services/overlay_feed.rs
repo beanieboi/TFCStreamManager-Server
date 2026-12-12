@@ -6,7 +6,7 @@ use tokio::sync::watch;
 
 use super::MatchStore;
 use crate::competition::Scoreboard;
-use crate::models::{OverlayView, Translations};
+use crate::models::{OverlayView, Translations, Waiting};
 use std::path::PathBuf;
 
 #[derive(Clone)]
@@ -21,6 +21,9 @@ struct Inner {
     /// Seitenwechsel: the overlay shows side A on the right and B on the
     /// left. Only the view changes; the match and the server UI do not.
     swapped: watch::Sender<bool>,
+    /// Tournament and table while Kickertool has no match for the table.
+    /// Only shown without a match.
+    waiting: watch::Sender<Option<Waiting>>,
     /// Fingerprint of the template files; a change reloads open pages.
     templates: watch::Sender<u64>,
 }
@@ -33,22 +36,27 @@ impl OverlayFeed {
         let mut store_rx = store.subscribe();
         let swapped = watch::channel(false).0;
         let mut swapped_rx = swapped.subscribe();
-        let view_of = move |scoreboard: Option<&Scoreboard>, swapped: bool| {
-            let translations = Translations::load_or_bundled(&translations);
-            scoreboard.map(|s| {
-                let mut view = OverlayView::from_scoreboard(s, &translations);
+        let waiting = watch::channel(None).0;
+        let mut waiting_rx = waiting.subscribe();
+        let view_of =
+            move |scoreboard: Option<&Scoreboard>, swapped: bool, waiting: Option<&Waiting>| {
+                let Some(scoreboard) = scoreboard else {
+                    return waiting.map(OverlayView::waiting);
+                };
+                let translations = Translations::load_or_bundled(&translations);
+                let mut view = OverlayView::from_scoreboard(scoreboard, &translations);
                 if swapped {
                     view.swap_sides();
                 }
-                view
-            })
-        };
-        let initial = view_of(store_rx.borrow_and_update().as_ref(), false);
+                Some(view)
+            };
+        let initial = view_of(store_rx.borrow_and_update().as_ref(), false, None);
         let inner = Arc::new(Inner {
             store,
             view: watch::channel(initial).0,
             selected_template: watch::channel(None).0,
             swapped,
+            waiting,
             templates: watch::channel(0).0,
         });
 
@@ -58,10 +66,16 @@ impl OverlayFeed {
                 tokio::select! {
                     changed = store_rx.changed() => if changed.is_err() { break },
                     changed = swapped_rx.changed() => if changed.is_err() { break },
+                    changed = waiting_rx.changed() => if changed.is_err() { break },
                 }
                 let Some(inner) = weak.upgrade() else { break };
                 let swapped = *swapped_rx.borrow_and_update();
-                let view = view_of(store_rx.borrow_and_update().as_ref(), swapped);
+                let waiting = waiting_rx.borrow_and_update().clone();
+                let view = view_of(
+                    store_rx.borrow_and_update().as_ref(),
+                    swapped,
+                    waiting.as_ref(),
+                );
                 // A lineup change for a later game leaves the view as it is.
                 inner.view.send_if_modified(|current| {
                     let changed = *current != view;
@@ -80,6 +94,11 @@ impl OverlayFeed {
 
     pub fn subscribe(&self) -> watch::Receiver<Option<OverlayView>> {
         self.inner.view.subscribe()
+    }
+
+    /// Set by the Kickertool poll while it waits for a match.
+    pub fn waiting(&self) -> &watch::Sender<Option<Waiting>> {
+        &self.inner.waiting
     }
 
     /// Seitenwechsel: whether the overlay shows the sides exchanged.
@@ -232,6 +251,48 @@ mod tests {
         within_2s(rx.wait_for(|v| score(v) == ("2".into(), "0".into())))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn waiting_shows_only_without_a_match() {
+        let store = MatchStore::in_memory();
+        let feed = OverlayFeed::new(store.clone(), "/nonexistent".into());
+        let mut rx = feed.subscribe();
+        let state = |v: &Option<OverlayView>| v.as_ref().map(|v| v.fields["state"].clone());
+
+        feed.waiting().send_replace(Some(Waiting {
+            tournament: "Cup".into(),
+            table: "Tisch 1".into(),
+            check_in: false,
+        }));
+        let view = within_2s(rx.wait_for(|v| v.is_some()))
+            .await
+            .unwrap()
+            .clone()
+            .unwrap();
+        assert_eq!(view.source, "kickertool");
+        assert_eq!(view.fields["state"], "waiting");
+        assert_eq!(view.fields["tournamentName"], "Cup");
+        assert_eq!(view.fields["table"], "Tisch 1");
+        assert_eq!(view.fields["scoreA"], "");
+
+        store.replace(Some(sample_match())).await;
+        within_2s(rx.wait_for(|v| state(v).as_deref() == Some("running")))
+            .await
+            .unwrap();
+        store.replace(None).await;
+        within_2s(rx.wait_for(|v| state(v).as_deref() == Some("waiting")))
+            .await
+            .unwrap();
+        feed.waiting().send_replace(Some(Waiting {
+            check_in: true,
+            ..Default::default()
+        }));
+        within_2s(rx.wait_for(|v| state(v).as_deref() == Some("check-in")))
+            .await
+            .unwrap();
+        feed.waiting().send_replace(None);
+        within_2s(rx.wait_for(|v| v.is_none())).await.unwrap();
     }
 
     #[tokio::test]

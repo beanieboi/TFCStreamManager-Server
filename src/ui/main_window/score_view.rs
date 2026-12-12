@@ -3,7 +3,7 @@
 //! new game starts.
 
 use crate::competition::{CompetitionKind, Format, Outcome, Scoreboard, SideView};
-use crate::models::Translations;
+use crate::models::{Translations, Waiting};
 use crate::services::FreiKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +134,24 @@ fn title(sb: &Scoreboard, translations: &Translations) -> String {
     format!("{}: {labels}\n{sides}\n{details}", sb.competition.label())
 }
 
+/// The title without a match; `waiting` is the Kickertool table that has
+/// none yet.
+pub(super) fn no_match_title(waiting: Option<&Waiting>) -> String {
+    match waiting {
+        Some(waiting) => format!(
+            "Kickertool: {} · {}\n{}",
+            waiting.tournament,
+            waiting.table,
+            if waiting.check_in {
+                "Anmeldung läuft"
+            } else {
+                "Warte auf Spiel"
+            }
+        ),
+        None => "Kein Spiel auf dem Tisch".to_owned(),
+    }
+}
+
 /// The team with its players, or whichever of the two there is.
 fn side(side: &SideView, fallback: &str) -> String {
     let players = side
@@ -206,6 +224,25 @@ mod tests {
         assert!(v.running && v.sets_enabled);
         assert!(!v.next_game_visible);
         assert_eq!(frei_kind(&m.scoreboard()), Some(FreiKind::Singles));
+    }
+
+    #[test]
+    fn without_a_match_the_title_says_whether_one_is_expected() {
+        assert_eq!(no_match_title(None), "Kein Spiel auf dem Tisch");
+        let mut waiting = Waiting {
+            tournament: "Cup".into(),
+            table: "Tisch 1".into(),
+            check_in: false,
+        };
+        assert_eq!(
+            no_match_title(Some(&waiting)),
+            "Kickertool: Cup · Tisch 1\nWarte auf Spiel"
+        );
+        waiting.check_in = true;
+        assert_eq!(
+            no_match_title(Some(&waiting)),
+            "Kickertool: Cup · Tisch 1\nAnmeldung läuft"
+        );
     }
 
     #[test]
