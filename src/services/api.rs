@@ -107,7 +107,7 @@ impl KickertoolApiService {
         Vec<Tournament>,
         std::collections::HashMap<String, Vec<Table>>,
     )> {
-        let tournaments = running(
+        let tournaments = selectable(
             self.get_all_paginated::<Tournament>("tournaments", 50)
                 .await?,
         );
@@ -128,12 +128,16 @@ impl KickertoolApiService {
     }
 }
 
-/// The tournaments being played: only those can have a match on a table.
-/// None running is an empty list, not all of them.
-fn running(tournaments: Vec<Tournament>) -> Vec<Tournament> {
+/// The states of the tournaments to choose from: check-in and ready as well,
+/// so that the table can be set up before the first match.
+const SELECTABLE_STATES: [&str; 3] = ["check-in", "ready", "running"];
+
+/// The tournaments being played or about to start. None of them is an empty
+/// list, not all tournaments.
+fn selectable(tournaments: Vec<Tournament>) -> Vec<Tournament> {
     tournaments
         .into_iter()
-        .filter(|t| t.state == "running")
+        .filter(|t| SELECTABLE_STATES.contains(&t.state.as_str()))
         .collect()
 }
 
@@ -249,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn only_running_tournaments_are_listed() {
+    fn only_running_and_starting_tournaments_are_listed() {
         let tournament = |id: &str, state: &str| -> Tournament {
             serde_json::from_value(serde_json::json!({"id": id, "name": id, "state": state}))
                 .unwrap()
@@ -257,11 +261,15 @@ mod tests {
         let all = vec![
             tournament("old", "finished"),
             tournament("now", "running"),
+            tournament("starting", "ready"),
+            tournament("arriving", "check-in"),
+            tournament("open", "pre-registration"),
             tournament("soon", "planned"),
+            tournament("off", "cancelled"),
         ];
-        let ids: Vec<_> = running(all).into_iter().map(|t| t.id).collect();
-        assert_eq!(ids, ["now"]);
-        assert!(running(vec![tournament("old", "finished")]).is_empty());
+        let ids: Vec<_> = selectable(all).into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["now", "starting", "arriving"]);
+        assert!(selectable(vec![tournament("old", "finished")]).is_empty());
     }
 
     #[tokio::test]

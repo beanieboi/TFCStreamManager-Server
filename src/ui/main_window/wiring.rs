@@ -128,7 +128,7 @@ impl MainWindow {
         dialog.present();
     }
 
-    /// Loads the running tournaments; `message` says when there is none.
+    /// Loads the running and starting tournaments; `message` says when there is none.
     pub(super) fn connect_refresh_tournaments(
         kickertool: &KickertoolControls,
         parent: &ApplicationWindow,
@@ -160,9 +160,12 @@ impl MainWindow {
                 async move { api.load_tournaments_with_tables().await },
                 move |result| match result {
                     Ok((all_tournaments, all_tables)) => {
-                        tracing::info!("Loaded {} running tournaments", all_tournaments.len());
+                        tracing::info!(
+                            "Loaded {} running or starting tournaments",
+                            all_tournaments.len()
+                        );
                         message.set_text(if all_tournaments.is_empty() {
-                            "Kein laufendes Turnier in Kickertool"
+                            "Kein laufendes oder startendes Turnier in Kickertool"
                         } else {
                             ""
                         });
