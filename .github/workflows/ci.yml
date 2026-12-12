@@ -14,9 +14,12 @@ jobs:
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev pkg-config libdbus-1-dev desktop-file-utils
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      # The runner's rustup, not dtolnay/rust-toolchain: its stable branch is
+      # force-pushed, which breaks the pin in actions.lock.
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
 
       - uses: Swatinem/rust-cache@v2.9.3
 
